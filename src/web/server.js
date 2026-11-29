@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { createReadStream, readFileSync } from 'node:fs';
-import { pipeline as copyStream } from 'node:stream/promises';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +10,7 @@ import { config, heicMode, livePhotoMode, pairPrefer, reloadConfig } from '../co
 import { describeError } from '../errors.js';
 import { envExists, envPath, updateEnv } from '../env.js';
 import {
-  closeDb, countFiles, countRestorablePhotos, fileById, fileIdCoverage, listAllFolders, listFiles, listGuests, listSeenChats,
+  closeDb, countFiles, fileIdCoverage, listAllFolders, listFiles, listGuests, listSeenChats,
   listSeenPeople, listShareTargets, listTopics, noteShareTarget, putSeenChat, searchFiles,
   sqliteDriver, stats,
 } from '../db.js';
@@ -20,7 +19,6 @@ import { connectGuides, detectPhones, inspectMount, listMountPoints } from '../d
 import { log, humanSize, onLog } from '../logger.js';
 import { buildCaption } from '../caption.js';
 import { collect, isRunning, requestStop, runSend, sendState } from '../pipeline.js';
-import { downloadVerifiedPhoto, restorePhotos } from '../restore.js';
 import { summarizeUnreadable } from '../scanner.js';
 import {
   createFolder, driveOverview, folders as driveFolders, getFileBack, moveFile,
@@ -33,18 +31,17 @@ import {
 } from '../sharing.js';
 import { cleanupStrayLiveVideos, describeStray } from '../cleanup.js';
 import {
-  markPhotoCatalogPending, photoCatalogPending, publishSnapshot, pullSnapshot, readPhotoCatalogForUpload,
-  restoreFromChats, syncState, syncTargets,
+  publishSnapshot, pullSnapshot, restoreFromChats, syncState, syncTargets,
 } from '../sync.js';
 import {
-  botConfigured, fileUrl, getChat, getChatMember, getFilePath, getMe, sendMessageWithToken,
+  botConfigured, fileUrl, getChat, getChatMember, getFilePath, getMe, getUpdates, sendMessageWithToken,
 } from '../telegram/botApi.js';
 import {
   accountInfo, cancelWebLogin, createStorageGroup, disconnect as disconnectAccount,
   downloadMyAvatar, downloadUserPhoto, listGroupMembers, mtprotoConfigured, myContacts,
   searchPeople, startWebLogin, submitWebLogin, webLoginState, whoAmI,
 } from '../telegram/mtproto.js';
-import { botRunning, botState, discoverBotUpdates, runBot, seenChats, seenPeople, stopBot } from '../bot.js';
+import { botRunning, botState, runBot, seenChats, seenPeople, stopBot } from '../bot.js';
 import { createProfile, deleteProfile, listProfiles, readProfileEnv, setActiveProfile } from '../profiles.js';
 import {
   avatarPath, isProfileLocked, markProfileLogin, profileStateDir, readProfileStore, saveAvatar,
@@ -78,50 +75,48 @@ function rememberImage(key, buffer) {
 
 /* ── бот: слушает команды с телефона ─────────────────────────────────────── */
 
-function startBot() {
+/**
+ * Бот живёт прямо в мастере: отдельную команду запускать не нужно.
+ * Включается сам, как только есть токен и хотя бы один владелец, и здоровается
+ * в личку — чтобы было видно, что всё работает.
+ */
+async function startBot({ greet = true } = {}) {
   if (botRunning()) return botState();
-  if (!config.botToken) throw new Error('Сначала подключите бота в настройках Telegram');
-  if (!config.adminIds.length) throw new Error('Сначала добавьте владельца в настройках управления из Telegram');
+  if (!config.botToken) throw new Error('Сначала подключите бота на шаге 2');
+  if (!config.adminIds.length) {
+    throw new Error('Сначала укажите, кто может командовать ботом — на шаге «Как отправлять»');
+  }
 
-  runBot({ greet: false }).catch((err) => log.warn(`Бот остановился: ${describeError(err, { kind: 'bot' })}`));
+  // Без await: цикл опроса живёт, пока бота не остановят
+  runBot({ greet }).catch((err) => log.warn(`Бот остановился: ${describeError(err, { kind: 'bot' })}`));
+  // Дадим циклу дойти до приветствия, чтобы состояние вернулось уже настоящим
+  await new Promise((r) => setTimeout(r, 150));
   return botState();
 }
 
-function autoStartBot() {
-  if (config.botPollEnabled && config.botToken && config.adminIds.length) startBot();
+/** Тихо поднимает бота при старте мастера и после смены профиля. */
+function autoStartBot({ greet = true } = {}) {
+  if (!config.botToken || !config.adminIds.length) return;
+  startBot({ greet }).catch((err) => log.warn(`Бот не запустился: ${describeError(err, { kind: 'bot' })}`));
 }
 
+/**
+ * После правки настроек или смены профиля бот должен работать с новым токеном
+ * и новым списком владельцев. Уже работавшего перезапускаем молча, а вот когда
+ * бот включается впервые — здороваемся: это ровно тот момент, когда настройка
+ * закончена и человек ждёт подтверждения.
+ */
 function refreshBot() {
-  stopBot();
-  autoStartBot();
+  const wasRunning = botRunning();
+  if (wasRunning) stopBot();
+  autoStartBot({ greet: !wasRunning });
 }
 
 /* ── фоновая работа (сканирование / отправка) ────────────────────────────── */
 
 // problem, а не error: любое поле error в ответе клиент считает отказом запроса,
 // и тогда упавшая операция переставала отображаться вовсе.
-const job = { mode: null, summary: null, problem: null, finished: null, lines: [], result: null, catalog: null };
-let jobProfile = null;
-let backupPreview = null;
-let syncingPhotos = false;
-
-const backupInputs = () => JSON.stringify([config.profile, config.chatId, config.scanPaths]);
-
-async function syncPhotoIndex(action) {
-  if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
-  syncingPhotos = true;
-  try {
-    return await action();
-  } finally {
-    syncingPhotos = false;
-  }
-}
-
-function jobStatus() {
-  if (jobProfile !== config.profile) return { running: false };
-  const preview = backupPreview?.inputs === backupInputs() ? backupPreview.id : null;
-  return { ...job, preview, running: Boolean(job.mode), send: sendState() };
-}
+const job = { mode: null, summary: null, problem: null, finished: null, lines: [] };
 
 // Лог держим длинным: по коротким «✗ не отправилось» причину не найти,
 // а лезть в терминал за ней человек не должен.
@@ -155,14 +150,11 @@ function mirrorLogToJob() {
  * @param {string[]} [paths] что именно обходим — у диска свои пути, не SCAN_PATHS
  */
 function beginJob(mode, firstLine, paths = config.scanPaths) {
-  jobProfile = config.profile;
   job.mode = mode;
   job.summary = null;
   job.problem = null;
   job.finished = null;
   job.lines = [];
-  job.result = null;
-  job.catalog = null;
   note(firstLine);
   note(`Папок для обхода: ${paths.length}${paths.length ? ` — ${paths.join(', ')}` : ''}`);
   return mirrorLogToJob();
@@ -193,17 +185,13 @@ function noteUnreadable(unreadable = []) {
   note('Пока диск отдаёт ошибки, считать архив полным нельзя — не удаляйте с него ничего', 'error');
 }
 
-async function startScan({ originals = false } = {}) {
-  if (job.mode || isRunning()) throw new Error('Уже идёт другая операция');
-  if (originals && !config.scanPaths.length) throw new Error('Выберите папку с фото и видео');
-  backupPreview = null;
-  const inputs = backupInputs();
-  const unmirror = beginJob('scan', 'Ищу фото и видео…');
+async function startScan() {
+  if (job.mode) throw new Error('Уже идёт другая операция');
+  const unmirror = beginJob('scan', 'Считаю файлы, хеши и даты съёмки…');
 
   let lastPercent = -1;
   collect({
     roots: config.scanPaths,
-    originals,
     onDateProgress: (done, total) => {
       // Раз в 10 % — чтобы лог не превратился в счётчик
       const percent = total ? Math.floor((done / total) * 10) * 10 : 0;
@@ -213,13 +201,7 @@ async function startScan({ originals = false } = {}) {
     },
   })
     .then(({ summary, dropped, files, unreadable }) => {
-      job.summary = {
-        ...summary,
-        dropped: dropped.length,
-        unreadable: unreadable.length,
-        sample: files.slice(0, 8).map((file) => file.relPath || file.name),
-      };
-      if (originals && files.length) backupPreview = { inputs, id: crypto.randomUUID() };
+      job.summary = { ...summary, dropped: dropped.length, unreadable: unreadable.length };
       note(`Найдено ${summary.count} файлов, ${humanSize(summary.bytes)}`, 'ok');
       // Откуда разница между «медиафайлов на диске» и «файлов к отправке» —
       // без этой строки цифры выглядят необъяснимо
@@ -248,77 +230,49 @@ async function startScan({ originals = false } = {}) {
     });
 }
 
-async function startSend({ originals = false, preview, cloud = false } = {}) {
-  originals ||= cloud;
-  if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
-  if (originals) {
-    if (!preview || backupPreview?.id !== preview || backupPreview.inputs !== backupInputs()) {
-      throw new Error('Сначала проверьте папки. После изменения папок или чата проверку нужно повторить');
-    }
-    if (!config.chatId) throw new Error('Выберите чат для копии');
-    if (!botConfigured() && !mtprotoConfigured()) throw new Error('Подключите бота или войдите в Telegram');
-  }
+async function startSend() {
+  if (job.mode || isRunning()) throw new Error('Уже идёт другая операция');
   const unmirror = beginJob('send', 'Сканирую каталоги…');
   note(`Транспорт: бот ${config.botToken ? 'подключён' : 'не подключён'}, аккаунт ${mtprotoConfigured() ? 'подключён' : 'не подключён'}`);
 
-  let remoteCatalog;
-  Promise.resolve().then(async () => {
-    if (cloud) remoteCatalog = await readPhotoCatalogForUpload();
-    return runSend({
-      roots: config.scanPaths,
-      originals,
-      hooks: {
-        onScanned: ({ summary, dropped, unreadable }) => {
-          job.summary = { ...summary, dropped: dropped.length, unreadable: unreadable?.length ?? 0 };
-          note(`Найдено ${summary.count} файлов, ${humanSize(summary.bytes)}. Начинаю отправку…`, 'ok');
-          if (dropped.length) note(`Схлопнуто дублей и пар: ${dropped.length}`);
-          noteUnreadable(unreadable);
-        },
-        onFile: ({ index, total, file, status, error, twin, result, topicId }) => {
-          const name = file.relPath || file.name;
-          const size = humanSize(file.size);
-          if (status === 'sent') {
-            if (cloud) markPhotoCatalogPending();
-            const how = result?.method === 'mtproto' ? 'через аккаунт' : 'ботом';
-            note(`✓ ${index}/${total} ${name} (${size}, ${how}${topicId ? `, тема ${topicId}` : ''}, сообщение ${result?.messageId ?? '—'})`, 'ok');
-          } else if (status === 'duplicate') {
-            note(`⏭ ${index}/${total} ${name} — уже в архиве${twin?.name && twin.name !== file.name ? ` (как ${twin.name})` : ''}`);
-          } else if (status === 'skipped') {
-            note(`⏭ ${index}/${total} ${name} — пропущен: ${error}`, 'warn');
-          } else if (status === 'failed') {
-            note(`✗ ${index}/${total} ${name} (${size}): ${error}`, 'error');
-          }
-        },
-        onFinish: ({ scanned, ...r }) => {
-          job.result = r;
-          note(
-            `Готово: отправлено ${r.sent} (${humanSize(r.bytesSent)}), дублей ${r.duplicates}, ошибок ${r.failed}` +
-            `${r.stopped ? ' — остановлено вручную' : ''}`,
-            r.failed ? 'warn' : 'ok',
-          );
-        },
+  runSend({
+    roots: config.scanPaths,
+    hooks: {
+      onScanned: ({ summary, dropped, unreadable }) => {
+        job.summary = { ...summary, dropped: dropped.length, unreadable: unreadable?.length ?? 0 };
+        note(`Найдено ${summary.count} файлов, ${humanSize(summary.bytes)}. Начинаю отправку…`, 'ok');
+        if (dropped.length) note(`Схлопнуто дублей и пар: ${dropped.length}`);
+        noteUnreadable(unreadable);
       },
-    });
-  }).catch(failJob)
+      onFile: ({ index, total, file, status, error, twin, result, topicId }) => {
+        const name = file.relPath || file.name;
+        const size = humanSize(file.size);
+        if (status === 'sent') {
+          const how = result?.method === 'mtproto' ? 'через аккаунт' : 'ботом';
+          note(`✓ ${index}/${total} ${name} (${size}, ${how}${topicId ? `, тема ${topicId}` : ''}, сообщение ${result?.messageId ?? '—'})`, 'ok');
+        } else if (status === 'duplicate') {
+          note(`⏭ ${index}/${total} ${name} — уже в архиве${twin?.name && twin.name !== file.name ? ` (как ${twin.name})` : ''}`);
+        } else if (status === 'skipped') {
+          note(`⏭ ${index}/${total} ${name} — пропущен: ${error}`, 'warn');
+        } else if (status === 'failed') {
+          note(`✗ ${index}/${total} ${name} (${size}): ${error}`, 'error');
+        }
+      },
+      onFinish: (r) => {
+        note(
+          `Готово: отправлено ${r.sent} (${humanSize(r.bytesSent)}), дублей ${r.duplicates}, ошибок ${r.failed}` +
+          `${r.stopped ? ' — остановлено вручную' : ''}`,
+          r.failed ? 'warn' : 'ok',
+        );
+      },
+    },
+  })
+    .catch(failJob)
     .finally(async () => {
       unmirror();
-      try {
-        if (cloud && remoteCatalog && job.result && countRestorablePhotos(config.chatId)) {
-          if (photoCatalogPending() || countRestorablePhotos(config.chatId) > remoteCatalog.total) {
-            const latest = await readPhotoCatalogForUpload(remoteCatalog);
-            job.catalog = await publishSnapshot('photos', { previousMessageId: latest.messageId });
-          } else if (remoteCatalog.messageId) {
-            job.catalog = { pinned: true };
-          }
-        } else if (!cloud) {
-          await refreshSharedList('photos');
-        }
-      } catch (err) {
-        job.catalog = { problem: describeError(err, { kind: 'bot' }) };
-      } finally {
-        job.mode = null;
-        job.finished = 'send';
-      }
+      job.mode = null;
+      job.finished = 'send';
+      await refreshSharedList('photos');
     });
 }
 
@@ -374,8 +328,6 @@ async function receiveUpload(req, res, url) {
 async function rememberChat(chatId) {
   if (!chatId || !botConfigured()) return null;
   const id = String(chatId);
-  const saved = readProfileStore().chats?.[id];
-  if (saved?.title) return saved;
 
   try {
     const chat = await getChat(id);
@@ -413,6 +365,18 @@ function storageChats() {
     if (id) out[String(id)] = knownChat(id);
   }
   return out;
+}
+
+/**
+ * Дотягивает названия чатов, которых ещё не знаем. Чат мог попасть в .env
+ * руками, минуя выбор в окне, — тогда спросить Telegram больше некому.
+ * Ходим в сеть только за незнакомыми, поэтому обычное открытие страницы
+ * никуда не ходит вовсе.
+ */
+async function ensureChatNames() {
+  for (const id of [config.chatId, config.driveChatId]) {
+    if (id && !knownChat(id).title) await rememberChat(id).catch(() => null);
+  }
 }
 
 /** Страница диска: сводка плюс порция записей со ссылками на сообщения. */
@@ -594,7 +558,8 @@ function profileCards() {
 const mask = (value, tail = 4) =>
   !value ? '' : `${'•'.repeat(Math.max(0, Math.min(12, value.length - tail)))}${value.slice(-tail)}`;
 
-function buildState() {
+async function buildState() {
+  await ensureChatNames();
 
   const state = {
     envPath: envPath(),
@@ -639,7 +604,7 @@ function buildState() {
     },
     version: appVersion(),
     checks: { bot: null, chat: null, account: null },
-    job: jobStatus(),
+    job: { ...job, running: Boolean(job.mode), send: sendState() },
     bot: botState(),
   };
 
@@ -660,7 +625,7 @@ function buildState() {
 }
 
 /** Полная проверка: бот, права в чате, аккаунт. */
-async function runChecks(scope) {
+async function runChecks() {
   const result = { bot: null, chat: null, account: null };
 
   if (botConfigured()) {
@@ -668,7 +633,7 @@ async function runChecks(scope) {
       const me = await getMe();
       result.bot = { ok: true, username: me.username, id: me.id };
 
-      if (scope !== 'bot' && config.chatId) {
+      if (config.chatId) {
         try {
           const chat = await getChat();
           const member = await getChatMember(config.chatId, me.id).catch(() => null);
@@ -676,16 +641,7 @@ async function runChecks(scope) {
             member?.status === 'creator' ||
             (member?.status === 'administrator' && member?.can_post_messages !== false);
           const title = chat.title ?? chat.username ?? String(chat.id);
-          writeProfileStore({
-            chatTitle: title,
-            chats: {
-              ...readProfileStore().chats,
-              [String(config.chatId)]: {
-                id: String(chat.id), title, photo: chat.photo?.small_file_id ?? null,
-                isForum: Boolean(chat.is_forum), type: chat.type,
-              },
-            },
-          });
+          writeProfileStore({ chatTitle: title });
 
           // Без права удалять бот может убрать только то, что послал сам,
           // и только в первые двое суток. С правом — любое и когда угодно.
@@ -712,11 +668,11 @@ async function runChecks(scope) {
         }
       }
     } catch (err) {
-      result.bot = { ok: false, code: err.code, problem: describeError(err, { kind: 'bot' }) };
+      result.bot = { ok: false, problem: describeError(err, { kind: 'bot' }) };
     }
   }
 
-  if (!scope && mtprotoConfigured()) {
+  if (mtprotoConfigured()) {
     try {
       const me = await whoAmI();
       result.account = {
@@ -801,7 +757,7 @@ async function addChatByHand(raw) {
 async function detectChats() {
   const found = new Map();
 
-  const updates = await discoverBotUpdates();
+  const updates = botRunning() ? [] : await getUpdates(0, 0);
   // Сначала то, что помним между запусками, потом — увиденное этим запуском
   for (const chat of listSeenChats()) found.set(chat.id, { ...chat });
   for (const chat of seenChats()) found.set(chat.id, { ...chat });
@@ -835,9 +791,16 @@ async function detectChats() {
     putSeenChat(entry);
   }
 
-  const cached = readProfileStore().chats ?? {};
+  // Подтягиваем аватар и количество участников — со списком приятнее работать
   for (const chat of found.values()) {
-    chat.photo = cached[chat.id]?.photo ?? null;
+    try {
+      const full = await getChat(chat.id);
+      chat.photo = full.photo?.small_file_id ?? null;
+      chat.isForum = Boolean(full.is_forum);
+      chat.description = full.description ?? '';
+    } catch {
+      /* без подробностей тоже сойдёт */
+    }
   }
 
   return [...found.values()];
@@ -920,7 +883,7 @@ async function detectOwner() {
         found.push({ ...person, source: 'bot' });
       }
 
-      const updates = await discoverBotUpdates();
+      const updates = botRunning() ? [] : await getUpdates(0, 0);
       for (const u of updates) {
         const msg = u.message ?? u.edited_message;
         if (msg?.chat?.type !== 'private' || !msg.from || msg.from.is_bot) continue;
@@ -972,7 +935,6 @@ const routes = {
   'GET /api/state': async () => buildState(),
 
   'POST /api/settings': async (body) => {
-    if (syncingPhotos || activePhotoRead || job.mode === 'send' || job.mode === 'restore') throw new Error('Дождитесь завершения операции, чтобы изменить настройки');
     const allowed = [
       'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_TOPIC_ID', 'TOPIC_MODE',
       'TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'SCAN_PATHS', 'SEND_AS_DOCUMENT',
@@ -993,42 +955,16 @@ const routes = {
     // Токен и список владельцев мог измениться — бот подхватывает их сразу
     if (patch.TELEGRAM_BOT_TOKEN !== undefined || patch.TELEGRAM_ADMIN_IDS !== undefined) refreshBot();
     // Сменили чат диска — узнаём, как он называется
-    if (backupPreview && backupPreview.inputs !== backupInputs()) backupPreview = null;
     if (patch.DRIVE_CHAT_ID !== undefined) await rememberChat(config.driveChatId);
     if (patch.TELEGRAM_CHAT_ID !== undefined) await rememberChat(config.chatId);
     return buildState();
   },
 
-  'POST /api/bot/connect': async (body) => {
-    if (syncingPhotos || job.mode || isRunning() || activePhotoRead) {
-      throw new Error('Дождитесь завершения текущей операции');
-    }
-    const token = String(body?.token ?? '').trim() || config.botToken;
-    if (!/^\d+:[a-zA-Z0-9_-]+$/.test(token)) throw new Error('Вставьте целиком токен, который выдал @BotFather');
-    const profile = config.profile;
-    const bot = await getMe(token);
-    if (profile !== config.profile || !profileUnlocked(profile)) throw new Error('Профиль изменился');
-    if (token !== config.botToken) {
-      updateEnv({ TELEGRAM_BOT_TOKEN: token });
-      reloadConfig();
-      refreshBot();
-    }
-    return { username: bot.username };
-  },
-  'GET /api/bot/status': async () => botState(),
-  'POST /api/bot/start': async () => {
-    if (!config.botToken || !config.adminIds.length) {
-      throw new Error('Подключите бота и добавьте владельца, чтобы включить приём команд');
-    }
-    updateEnv({ BOT_POLL_ENABLED: 'true' });
-    reloadConfig();
-    return startBot();
-  },
+  /** Включить бота: он сразу напишет владельцу, что готов к работе. */
+  'POST /api/bot/start': async () => startBot(),
 
   'POST /api/bot/stop': async () => {
     stopBot();
-    updateEnv({ BOT_POLL_ENABLED: 'false' });
-    reloadConfig();
     return botState();
   },
 
@@ -1083,18 +1019,16 @@ const routes = {
   },
 
   'POST /api/sync/publish': async (body) => {
-    const id = String(body?.storage ?? 'drive');
-    const r = await (id === 'photos' ? syncPhotoIndex(() => publishSnapshot(id)) : publishSnapshot(id));
-    return { ...r, ...syncState(id) };
+    const r = await publishSnapshot(String(body?.storage ?? 'drive'));
+    return { ...r, ...syncState(String(body?.storage ?? 'drive')) };
   },
 
   // Новый компьютер: базы нет, но всё лежит в чатах — подтягиваем оттуда
-  'POST /api/sync/restore': async () => syncPhotoIndex(async () => ({ storages: await restoreFromChats() })),
+  'POST /api/sync/restore': async () => ({ storages: await restoreFromChats() }),
 
   'POST /api/sync/pull': async (body) => {
     const id = String(body?.storage ?? 'drive');
-    const pull = () => pullSnapshot(id, body?.messageId);
-    const r = await (id === 'photos' ? syncPhotoIndex(pull) : pull());
+    const r = await pullSnapshot(id, body?.messageId);
     return { ...r, ...syncState(id) };
   },
 
@@ -1231,7 +1165,7 @@ const routes = {
     return { ...r, ...(await accessOverview(body?.chatId)) };
   },
 
-  'POST /api/checks': async (body) => runChecks(body?.scope),
+  'POST /api/checks': async () => runChecks(),
   'GET /api/caption-preview': async () => captionSamples(),
   'POST /api/detect-owner': async () => ({ owners: await detectOwner() }),
 
@@ -1264,7 +1198,7 @@ const routes = {
   },
 
   'POST /api/profiles/switch': async (body) => {
-    if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
+    if (job.mode || isRunning()) throw new Error('Сейчас идёт отправка — переключите профиль после неё');
 
     const name = body?.name ?? 'default';
     // Чужой профиль под замком не открываем, пока не подтвердят, что это свой
@@ -1298,7 +1232,6 @@ const routes = {
 
     unlockProfile(name);
     if (name !== config.profile) {
-      if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
       stopBot();
       await cancelWebLogin();
       await disconnectAccount();
@@ -1458,15 +1391,11 @@ const routes = {
   'POST /api/archive/rows': async (body) => {
     const page = searchFiles({
       query: body?.query ?? '',
-      status: body?.library
-        ? 'sent'
-        : ['sent', 'failed', 'skipped', 'pending'].includes(body?.status) ? body.status : '',
+      status: ['sent', 'failed', 'skipped', 'pending'].includes(body?.status) ? body.status : '',
       limit: body?.limit,
       offset: body?.offset,
-      chatId: body?.library ? (config.chatId || '') : null,
-      sort: body?.library ? 'taken' : 'date',
     });
-    return { ...page, ...(body?.library ? { pending: photoCatalogPending() } : {}), rows: withLinks(page.rows), hasMore: page.offset + page.rows.length < page.total };
+    return { ...page, rows: withLinks(page.rows), hasMore: page.offset + page.rows.length < page.total };
   },
 
   'GET /api/archive': async () => {
@@ -1483,7 +1412,6 @@ const routes = {
     return {
       path: config.dbPath,
       driver: sqliteDriver(),
-      restoreCount: countRestorablePhotos(config.chatId),
       fileSize,
       total: db.total,
       byStatus: db.byStatus,
@@ -1530,36 +1458,16 @@ const routes = {
 
   'POST /api/browse': async (body) => listDirectories(body?.path),
 
-  'POST /api/scan': async (body) => {
-    await startScan({ originals: body?.originals === true });
+  'POST /api/scan': async () => {
+    await startScan();
     return { started: true };
   },
-  'POST /api/send': async (body) => {
-    await startSend({ originals: body?.originals === true, preview: body?.preview, cloud: body?.cloud === true });
+  'POST /api/send': async () => {
+    await startSend();
     return { started: true };
   },
   'POST /api/stop': async () => ({ stopped: requestStop() }),
-  'GET /api/job': async () => jobStatus(),
-  'POST /api/archive/sync': async () => syncPhotoIndex(async () => {
-    const remote = await readPhotoCatalogForUpload();
-    return publishSnapshot('photos', { previousMessageId: remote.messageId });
-  }),
-  'GET /api/archive/library': async () => ({ count: countRestorablePhotos(config.chatId) }),
-  'POST /api/archive/restore': async (body) => {
-    if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
-    const unmirror = beginJob('restore', 'Скачиваю файлы и сверяю SHA-256…', []);
-    restorePhotos(body?.destination, (result, name, problem) => {
-      job.result = { ...result };
-      if (problem) note(`${name} — ${problem}`, 'error');
-    }).then((result) => {
-      job.result = result;
-    }).catch(failJob).finally(() => {
-      unmirror();
-      job.mode = null;
-      job.finished = 'restore';
-    });
-    return { started: true };
-  },
+  'GET /api/job': async () => ({ ...job, running: Boolean(job.mode), send: sendState() }),
 
   'POST /api/cleanup': async (body) => {
     const r = await cleanupStrayLiveVideos({ apply: Boolean(body?.apply) });
@@ -1585,64 +1493,6 @@ function noPicture(res) {
  * приходило до сотни разом, и Telegram за такой поток сажает бота на flood
  * limit — вместе с отправкой архива.
  */
-const PHOTO_PREVIEW_TYPES = new Map([
-  ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.png', 'image/png'],
-  ['.webp', 'image/webp'], ['.gif', 'image/gif'], ['.avif', 'image/avif'],
-  ['.mp4', 'video/mp4'], ['.webm', 'video/webm'],
-]);
-let activePhotoRead = false;
-
-async function serveLibraryFile(res, url) {
-  const id = Number(url.searchParams.get('id'));
-  const row = config.chatId && Number.isSafeInteger(id) && id > 0 ? fileById(id) : null;
-  if (!row || row.bucket !== 'photos' || row.status !== 'sent' || row.chat_id !== config.chatId) {
-    res.writeHead(404).end();
-    return;
-  }
-  const preview = url.searchParams.get('view') === '1';
-  const mime = PHOTO_PREVIEW_TYPES.get(path.extname(row.name).toLowerCase());
-  if (preview && (!mime || row.size > 20 * 1024 * 1024)) {
-    res.writeHead(415).end();
-    return;
-  }
-  if (activePhotoRead || job.mode || syncingPhotos) {
-    res.writeHead(429, { 'retry-after': '3' }).end('Дождитесь завершения текущей операции');
-    return;
-  }
-
-  const profile = config.profile;
-  const chatId = config.chatId;
-  activePhotoRead = true;
-  let dir;
-  try {
-    await fs.mkdir(config.tmpDir, { recursive: true });
-    dir = await fs.mkdtemp(path.join(config.tmpDir, 'cloudtelega-media-'));
-    const file = path.join(dir, 'original');
-    await downloadVerifiedPhoto(row, file);
-    if (profile !== config.profile || chatId !== config.chatId || !profileUnlocked(profile)) {
-      res.writeHead(423).end();
-      return;
-    }
-    const filename = row.name.split(/[\\/]/).at(-1).toWellFormed();
-    const encodedName = encodeURIComponent(filename).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16));
-    res.writeHead(200, {
-      'content-type': preview ? mime : 'application/octet-stream',
-      'content-length': (await fs.stat(file)).size,
-      'content-disposition': preview ? 'inline' : `attachment; filename*=UTF-8''${encodedName}`,
-      'cache-control': 'no-store',
-      'x-content-type-options': 'nosniff',
-    });
-    await copyStream(createReadStream(file), res);
-  } catch (err) {
-    if (!res.headersSent) {
-      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end(describeError(err));
-    }
-  } finally {
-    activePhotoRead = false;
-    if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
-  }
-}
-
 async function serveChatPhoto(req, res, url) {
   const fileId = url.searchParams.get('file');
   if (!fileId || !config.botToken) {
@@ -1803,14 +1653,6 @@ export async function runWeb({ port = 8787, host = '127.0.0.1', open = true } = 
 
     if (req.method === 'GET' && url.pathname === '/api/avatar') {
       await serveAvatar(req, res, url);
-      return;
-    }
-    if (req.method === 'GET' && url.pathname === '/api/archive/file') {
-      if (!profileUnlocked(config.profile)) {
-        res.writeHead(423).end();
-        return;
-      }
-      await serveLibraryFile(res, url);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/chat-photo') {

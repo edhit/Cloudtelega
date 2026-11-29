@@ -15,7 +15,7 @@ const MANAGED_KEYS = [
   'TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'TELEGRAM_SESSION', 'TELEGRAM_ADMIN_IDS',
   'SCAN_PATHS', 'DB_PATH', 'TMP_DIR', 'TOPIC_MODE', 'HEIC_MODE', 'HEIC_JPEG_QUALITY',
   'KEEP_HEIC_ORIGINAL', 'SEND_AS_DOCUMENT', 'PAIR_PREFER', 'LIVE_PHOTO_VIDEOS',
-  'FAST_REMOUNT_MATCH', 'CROSS_RUN_NAME_CHECK', 'CAPTION_STYLE', 'BOT_ALLOW_ANY_PATH', 'BOT_POLL_ENABLED',
+  'FAST_REMOUNT_MATCH', 'CROSS_RUN_NAME_CHECK', 'CAPTION_STYLE', 'BOT_ALLOW_ANY_PATH',
   'SEND_DELAY_MS', 'MAX_ATTEMPTS',
 ];
 
@@ -104,7 +104,6 @@ function build() {
       .map((v) => v.trim())
       .filter(Boolean),
     // Разрешить боту сканировать любые каталоги, а не только SCAN_PATHS и точки монтирования
-    botPollEnabled: bool(process.env.BOT_POLL_ENABLED, false),
     botAllowAnyPath: bool(process.env.BOT_ALLOW_ANY_PATH, false),
 
     sendDelayMs: int(process.env.SEND_DELAY_MS, 1200),

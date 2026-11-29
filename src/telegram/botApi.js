@@ -1,13 +1,12 @@
-import { createWriteStream, openAsBlob } from 'node:fs';
-import { pipeline } from 'node:stream/promises';
+import { openAsBlob } from 'node:fs';
 import { config, BOT_UPLOAD_LIMIT } from '../config.js';
 import { log } from '../logger.js';
 import { botApiAdvice, describeError, explainError } from '../errors.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function api(method, token) {
-  return `${config.botApiRoot}/bot${token}/${method}`;
+function api(method) {
+  return `${config.botApiRoot}/bot${config.botToken}/${method}`;
 }
 
 /** Куда именно стучимся — без токена, его в лог писать нельзя. */
@@ -15,7 +14,7 @@ function endpointOf(method) {
   return `${config.botApiRoot}/bot***/${method}`;
 }
 
-async function call(method, payload, { retries = 3, signal, retryFlood = true, token = config.botToken } = {}) {
+async function call(method, payload, { retries = 3, signal } = {}) {
   let attempt = 0;
   for (;;) {
     attempt += 1;
@@ -24,7 +23,7 @@ async function call(method, payload, { retries = 3, signal, retryFlood = true, t
 
     try {
       const isForm = payload instanceof FormData;
-      res = await fetch(api(method, token), {
+      res = await fetch(api(method), {
         method: 'POST',
         body: isForm ? payload : JSON.stringify(payload),
         headers: isForm ? undefined : { 'content-type': 'application/json' },
@@ -73,7 +72,7 @@ async function call(method, payload, { retries = 3, signal, retryFlood = true, t
 
     // Flood limit — Telegram сам говорит, сколько ждать.
     const retryAfter = body.parameters?.retry_after;
-    if (retryFlood && retryAfter && attempt <= retries + 2) {
+    if (retryAfter && attempt <= retries + 2) {
       log.warn(
         `Bot API ${method}: Telegram придержал бота (flood limit), просит подождать ${retryAfter} с. ` +
         'Так бывает при слишком частых запросах — программа ждёт и продолжает сама.',
@@ -145,8 +144,8 @@ export function botConfigured() {
   return Boolean(config.botToken);
 }
 
-export async function getMe(token) {
-  return call('getMe', {}, token ? { token, retries: 0, retryFlood: false, signal: AbortSignal.timeout(10_000) } : {});
+export async function getMe() {
+  return call('getMe', {});
 }
 
 /** Права бота в чате: без права публиковать сообщения ничего не выйдет. */
@@ -160,21 +159,12 @@ export function fileUrl(filePath) {
   return `${config.botApiRoot}/file/bot${config.botToken}/${filePath}`;
 }
 
-export async function downloadBotFile(fileId, destPath) {
-  const remotePath = await getFilePath(fileId);
-  if (!remotePath) throw new Error('Telegram не вернул путь к файлу');
-  const signal = AbortSignal.timeout(120_000);
-  const response = await fetch(fileUrl(remotePath), { signal, redirect: 'error' });
-  if (!response.ok || !response.body) throw new Error(`Telegram не отдал файл (HTTP ${response.status})`);
-  await pipeline(response.body, createWriteStream(destPath, { flags: 'wx', mode: 0o600 }), { signal });
-}
-
 export async function getChatMember(chatId, userId) {
   return call('getChatMember', { chat_id: chatId, user_id: userId });
 }
 
-export async function getChat(chatId = config.chatId, options) {
-  return call('getChat', { chat_id: chatId }, options);
+export async function getChat(chatId = config.chatId) {
+  return call('getChat', { chat_id: chatId });
 }
 
 /**
@@ -361,13 +351,7 @@ export async function getUpdates(offset, timeoutSec = 30, { allowedUpdates = WAT
   return call(
     'getUpdates',
     { offset, timeout: timeoutSec, allowed_updates: allowedUpdates },
-    {
-      retries: 0,
-      retryFlood: false,
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout((timeoutSec + 10) * 1000)])
-        : AbortSignal.timeout((timeoutSec + 10) * 1000),
-    },
+    { retries: 2, signal },
   );
 }
 
@@ -446,6 +430,6 @@ export async function setChatPermissions(permissions, chatId = config.chatId) {
   return call('setChatPermissions', { chat_id: chatId, permissions });
 }
 
-export async function setMyCommands(commands, signal) {
-  return call('setMyCommands', { commands }, { retries: 0, retryFlood: false, signal });
+export async function setMyCommands(commands) {
+  return call('setMyCommands', { commands });
 }
