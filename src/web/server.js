@@ -35,14 +35,14 @@ import {
   publishSnapshot, pullSnapshot, restoreFromChats, syncState, syncTargets,
 } from '../sync.js';
 import {
-  botConfigured, fileUrl, getChat, getChatMember, getFilePath, getMe, getUpdates, sendMessageWithToken,
+  botConfigured, fileUrl, getChat, getChatMember, getFilePath, getMe, sendMessageWithToken,
 } from '../telegram/botApi.js';
 import {
   accountInfo, cancelWebLogin, createStorageGroup, disconnect as disconnectAccount,
   downloadMyAvatar, downloadUserPhoto, listGroupMembers, mtprotoConfigured, myContacts,
   searchPeople, startWebLogin, submitWebLogin, webLoginState, whoAmI,
 } from '../telegram/mtproto.js';
-import { botRunning, botState, runBot, seenChats, seenPeople, stopBot } from '../bot.js';
+import { botRunning, botState, discoverBotUpdates, runBot, seenChats, seenPeople, stopBot } from '../bot.js';
 import { createProfile, deleteProfile, listProfiles, readProfileEnv, setActiveProfile } from '../profiles.js';
 import {
   avatarPath, isProfileLocked, markProfileLogin, profileStateDir, readProfileStore, saveAvatar,
@@ -76,41 +76,22 @@ function rememberImage(key, buffer) {
 
 /* ── бот: слушает команды с телефона ─────────────────────────────────────── */
 
-/**
- * Бот живёт прямо в мастере: отдельную команду запускать не нужно.
- * Включается сам, как только есть токен и хотя бы один владелец, и здоровается
- * в личку — чтобы было видно, что всё работает.
- */
-async function startBot({ greet = true } = {}) {
+function startBot() {
   if (botRunning()) return botState();
-  if (!config.botToken) throw new Error('Сначала подключите бота на шаге 2');
-  if (!config.adminIds.length) {
-    throw new Error('Сначала укажите, кто может командовать ботом — на шаге «Как отправлять»');
-  }
+  if (!config.botToken) throw new Error('Сначала подключите бота в настройках Telegram');
+  if (!config.adminIds.length) throw new Error('Сначала добавьте владельца в настройках управления из Telegram');
 
-  // Без await: цикл опроса живёт, пока бота не остановят
-  runBot({ greet }).catch((err) => log.warn(`Бот остановился: ${describeError(err, { kind: 'bot' })}`));
-  // Дадим циклу дойти до приветствия, чтобы состояние вернулось уже настоящим
-  await new Promise((r) => setTimeout(r, 150));
+  runBot({ greet: false }).catch((err) => log.warn(`Бот остановился: ${describeError(err, { kind: 'bot' })}`));
   return botState();
 }
 
-/** Тихо поднимает бота при старте мастера и после смены профиля. */
-function autoStartBot({ greet = true } = {}) {
-  if (!config.botToken || !config.adminIds.length) return;
-  startBot({ greet }).catch((err) => log.warn(`Бот не запустился: ${describeError(err, { kind: 'bot' })}`));
+function autoStartBot() {
+  if (config.botPollEnabled && config.botToken && config.adminIds.length) startBot();
 }
 
-/**
- * После правки настроек или смены профиля бот должен работать с новым токеном
- * и новым списком владельцев. Уже работавшего перезапускаем молча, а вот когда
- * бот включается впервые — здороваемся: это ровно тот момент, когда настройка
- * закончена и человек ждёт подтверждения.
- */
 function refreshBot() {
-  const wasRunning = botRunning();
-  if (wasRunning) stopBot();
-  autoStartBot({ greet: !wasRunning });
+  stopBot();
+  autoStartBot();
 }
 
 /* ── фоновая работа (сканирование / отправка) ────────────────────────────── */
@@ -374,6 +355,8 @@ async function receiveUpload(req, res, url) {
 async function rememberChat(chatId) {
   if (!chatId || !botConfigured()) return null;
   const id = String(chatId);
+  const saved = readProfileStore().chats?.[id];
+  if (saved?.title) return saved;
 
   try {
     const chat = await getChat(id);
@@ -411,18 +394,6 @@ function storageChats() {
     if (id) out[String(id)] = knownChat(id);
   }
   return out;
-}
-
-/**
- * Дотягивает названия чатов, которых ещё не знаем. Чат мог попасть в .env
- * руками, минуя выбор в окне, — тогда спросить Telegram больше некому.
- * Ходим в сеть только за незнакомыми, поэтому обычное открытие страницы
- * никуда не ходит вовсе.
- */
-async function ensureChatNames() {
-  for (const id of [config.chatId, config.driveChatId]) {
-    if (id && !knownChat(id).title) await rememberChat(id).catch(() => null);
-  }
 }
 
 /** Страница диска: сводка плюс порция записей со ссылками на сообщения. */
@@ -604,8 +575,7 @@ function profileCards() {
 const mask = (value, tail = 4) =>
   !value ? '' : `${'•'.repeat(Math.max(0, Math.min(12, value.length - tail)))}${value.slice(-tail)}`;
 
-async function buildState() {
-  await ensureChatNames();
+function buildState() {
 
   const state = {
     envPath: envPath(),
@@ -671,7 +641,7 @@ async function buildState() {
 }
 
 /** Полная проверка: бот, права в чате, аккаунт. */
-async function runChecks() {
+async function runChecks(scope) {
   const result = { bot: null, chat: null, account: null };
 
   if (botConfigured()) {
@@ -679,7 +649,7 @@ async function runChecks() {
       const me = await getMe();
       result.bot = { ok: true, username: me.username, id: me.id };
 
-      if (config.chatId) {
+      if (scope !== 'bot' && config.chatId) {
         try {
           const chat = await getChat();
           const member = await getChatMember(config.chatId, me.id).catch(() => null);
@@ -687,7 +657,16 @@ async function runChecks() {
             member?.status === 'creator' ||
             (member?.status === 'administrator' && member?.can_post_messages !== false);
           const title = chat.title ?? chat.username ?? String(chat.id);
-          writeProfileStore({ chatTitle: title });
+          writeProfileStore({
+            chatTitle: title,
+            chats: {
+              ...readProfileStore().chats,
+              [String(config.chatId)]: {
+                id: String(chat.id), title, photo: chat.photo?.small_file_id ?? null,
+                isForum: Boolean(chat.is_forum), type: chat.type,
+              },
+            },
+          });
 
           // Без права удалять бот может убрать только то, что послал сам,
           // и только в первые двое суток. С правом — любое и когда угодно.
@@ -714,11 +693,11 @@ async function runChecks() {
         }
       }
     } catch (err) {
-      result.bot = { ok: false, problem: describeError(err, { kind: 'bot' }) };
+      result.bot = { ok: false, code: err.code, problem: describeError(err, { kind: 'bot' }) };
     }
   }
 
-  if (mtprotoConfigured()) {
+  if (!scope && mtprotoConfigured()) {
     try {
       const me = await whoAmI();
       result.account = {
@@ -803,7 +782,7 @@ async function addChatByHand(raw) {
 async function detectChats() {
   const found = new Map();
 
-  const updates = botRunning() ? [] : await getUpdates(0, 0);
+  const updates = await discoverBotUpdates();
   // Сначала то, что помним между запусками, потом — увиденное этим запуском
   for (const chat of listSeenChats()) found.set(chat.id, { ...chat });
   for (const chat of seenChats()) found.set(chat.id, { ...chat });
@@ -837,16 +816,9 @@ async function detectChats() {
     putSeenChat(entry);
   }
 
-  // Подтягиваем аватар и количество участников — со списком приятнее работать
+  const cached = readProfileStore().chats ?? {};
   for (const chat of found.values()) {
-    try {
-      const full = await getChat(chat.id);
-      chat.photo = full.photo?.small_file_id ?? null;
-      chat.isForum = Boolean(full.is_forum);
-      chat.description = full.description ?? '';
-    } catch {
-      /* без подробностей тоже сойдёт */
-    }
+    chat.photo = cached[chat.id]?.photo ?? null;
   }
 
   return [...found.values()];
@@ -929,7 +901,7 @@ async function detectOwner() {
         found.push({ ...person, source: 'bot' });
       }
 
-      const updates = botRunning() ? [] : await getUpdates(0, 0);
+      const updates = await discoverBotUpdates();
       for (const u of updates) {
         const msg = u.message ?? u.edited_message;
         if (msg?.chat?.type !== 'private' || !msg.from || msg.from.is_bot) continue;
@@ -1008,11 +980,20 @@ const routes = {
     return buildState();
   },
 
-  /** Включить бота: он сразу напишет владельцу, что готов к работе. */
-  'POST /api/bot/start': async () => startBot(),
+  'GET /api/bot/status': async () => botState(),
+  'POST /api/bot/start': async () => {
+    if (!config.botToken || !config.adminIds.length) {
+      throw new Error('Подключите бота и добавьте владельца, чтобы включить приём команд');
+    }
+    updateEnv({ BOT_POLL_ENABLED: 'true' });
+    reloadConfig();
+    return startBot();
+  },
 
   'POST /api/bot/stop': async () => {
     stopBot();
+    updateEnv({ BOT_POLL_ENABLED: 'false' });
+    reloadConfig();
     return botState();
   },
 
@@ -1215,7 +1196,7 @@ const routes = {
     return { ...r, ...(await accessOverview(body?.chatId)) };
   },
 
-  'POST /api/checks': async () => runChecks(),
+  'POST /api/checks': async (body) => runChecks(body?.scope),
   'GET /api/caption-preview': async () => captionSamples(),
   'POST /api/detect-owner': async () => ({ owners: await detectOwner() }),
 

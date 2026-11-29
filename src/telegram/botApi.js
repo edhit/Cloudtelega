@@ -15,7 +15,7 @@ function endpointOf(method) {
   return `${config.botApiRoot}/bot***/${method}`;
 }
 
-async function call(method, payload, { retries = 3, signal } = {}) {
+async function call(method, payload, { retries = 3, signal, retryFlood = true } = {}) {
   let attempt = 0;
   for (;;) {
     attempt += 1;
@@ -73,7 +73,7 @@ async function call(method, payload, { retries = 3, signal } = {}) {
 
     // Flood limit — Telegram сам говорит, сколько ждать.
     const retryAfter = body.parameters?.retry_after;
-    if (retryAfter && attempt <= retries + 2) {
+    if (retryFlood && retryAfter && attempt <= retries + 2) {
       log.warn(
         `Bot API ${method}: Telegram придержал бота (flood limit), просит подождать ${retryAfter} с. ` +
         'Так бывает при слишком частых запросах — программа ждёт и продолжает сама.',
@@ -361,7 +361,13 @@ export async function getUpdates(offset, timeoutSec = 30, { allowedUpdates = WAT
   return call(
     'getUpdates',
     { offset, timeout: timeoutSec, allowed_updates: allowedUpdates },
-    { retries: 2, signal },
+    {
+      retries: 0,
+      retryFlood: false,
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout((timeoutSec + 10) * 1000)])
+        : AbortSignal.timeout((timeoutSec + 10) * 1000),
+    },
   );
 }
 
@@ -440,6 +446,6 @@ export async function setChatPermissions(permissions, chatId = config.chatId) {
   return call('setChatPermissions', { chat_id: chatId, permissions });
 }
 
-export async function setMyCommands(commands) {
-  return call('setMyCommands', { commands });
+export async function setMyCommands(commands, signal) {
+  return call('setMyCommands', { commands }, { retries: 0, retryFlood: false, signal });
 }

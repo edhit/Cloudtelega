@@ -34,10 +34,11 @@
     <div class="side-title">Хранилища</div>
     <ul class="nav nav-plain" id="navApps"></ul>
 
-    <div class="side-title">Этот профиль</div>
+    <details class="side-settings" id="sideSettings">
+    <summary class="side-title">Настройки</summary>
     <ul class="nav nav-plain" id="navExtra">
       <li>
-        <button data-pane="bot">
+        <button data-pane="bot" aria-label="Бот">
           <!-- робот: бот, от имени которого всё отправляется -->
           <svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true">
             <rect x="3.8" y="7.4" width="14.4" height="10" rx="3"/>
@@ -48,7 +49,7 @@
         </button>
       </li>
       <li>
-        <button data-pane="account">
+        <button data-pane="account" aria-label="Ваш аккаунт">
           <!-- ключ: вход в ваш аккаунт Telegram -->
           <svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true">
             <circle cx="8" cy="11" r="3.4"/><path d="M11.4 11h6.2"/>
@@ -58,7 +59,7 @@
         </button>
       </li>
       <li>
-        <button data-pane="profile">
+        <button data-pane="profile" aria-label="Профиль и защита">
           <!-- человек под щитом: профиль и его защита -->
           <svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true">
             <path d="M11 2.6 4.9 4.9v5.3c0 4 2.5 7.2 6.1 8.6 3.6-1.4 6.1-4.6 6.1-8.6V4.9L11 2.6Z"/>
@@ -69,7 +70,7 @@
         </button>
       </li>
       <li>
-        <button class="nav-lock" id="lockNow">
+        <button class="nav-lock" id="lockNow" aria-label="Закрыть профиль">
           <!-- закрытый замок -->
           <svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true">
             <rect x="4.6" y="9.4" width="12.8" height="9" rx="2.4"/>
@@ -81,8 +82,9 @@
       </li>
     </ul>
 
+    </details>
     <div class="sidebar-foot">
-      Всё, что вы вводите, сохраняется только на этом компьютере — в файл настроек рядом с программой. Никуда больше данные не уходят.
+      Настройки хранятся на этом компьютере. Выбранные файлы сохраняются в вашем чате Telegram.
       <!-- Версию видно, чтобы человек мог её назвать, если что-то пошло не так -->
       <div class="version" id="appVersion"></div>
     </div>
@@ -110,73 +112,52 @@
       <nav class="tabs" id="storageTabs"></nav>
     </div>
 
-    <!-- ── Главный экран: витрина приложений ─────────────────────────── -->
     <section class="pane active" id="pane-home">
       <div class="home-head">
         <div>
-          <h1 id="homeTitle">Cloudtelega</h1>
-          <p class="lead" id="homeLead">Ваше облако в Telegram: снимки, файлы и доступ для тех, кому вы его дали.</p>
+          <h1 id="homeTitle">Что хотите сделать?</h1>
+          <p class="lead">Выберите задачу. Cloudtelega подскажет, как подключить Telegram, когда он понадобится.</p>
         </div>
         <div class="home-avatar profile-avatar big" id="homeAvatar"></div>
       </div>
-
-      <!-- Список дел вместо одной строчки «осталось подключить»: раньше
-           после каждого шага приходилось возвращаться сюда и гадать,
-           что дальше, — теперь видно всё сразу и каждый шаг со своей кнопкой -->
-      <div class="btn-row home-workflows">
-        <button class="btn btn-primary" data-go="finish">Создать копию</button>
-        <button class="btn" data-go="archive">Восстановить копию</button>
+      <div class="group">
+        <div class="row task-row"><div class="row-label"><b>Сохранить фото и видео</b><small>Выберите папки. Оригиналы будут храниться в вашем чате Telegram.</small></div><button class="btn btn-primary" data-go="finish">Создать копию</button></div>
+        <div class="row task-row"><div class="row-label"><b>Вернуть фото и видео на компьютер</b><small>Найдите свою копию в Telegram и выберите папку для скачивания.</small></div><button class="btn" data-go="restore">Восстановить копию</button></div>
+        <div class="row task-row"><div class="row-label"><b>Хранить документы и другие файлы</b><small>Загружайте отдельные файлы или целые папки.</small></div><button class="btn" data-go="drive">Открыть диск</button></div>
+        <div class="row task-row"><div class="row-label"><b>Пригласить человека</b><small>Создайте ссылку на нужное хранилище и выберите срок доступа.</small></div><button class="btn" data-go="sharing">Настроить доступ</button></div>
       </div>
-      <div id="homeSetup" hidden>
-        <div class="group-title" id="homeSetupTitle">Осталось настроить</div>
-        <div class="group" id="homeSetupList"></div>
-      </div>
-
-      <div class="apps" id="appTiles"></div>
-
-      <div class="group-title">Хранилище</div>
-      <div class="grid2" id="homeNumbers"></div>
     </section>
 
-    <!-- ── 1. Начало ─────────────────────────────────────────────────── -->
-    <section class="pane" id="pane-start">
-      <h1>Ваши фото и видео в Telegram</h1>
-      <p class="lead">Cloudtelega сохраняет оригиналы в приватном чате и скачивает их обратно, когда они нужны.</p>
-      <div class="workflow-choices">
-        <article class="workflow-card">
-          <h2>Создать копию</h2>
-          <p>Выберите папку с фото и видео. Перед отправкой вы увидите список файлов, объём и чат назначения.</p>
-          <button class="btn btn-primary" data-go="finish">Выбрать папки</button>
-        </article>
-        <article class="workflow-card">
-          <h2>У меня уже есть копия</h2>
-          <p>Найдите архив в Telegram и выберите папку, куда скачать файлы.</p>
-          <button class="btn" data-go="archive">Восстановить копию</button>
-        </article>
+    <section class="pane" id="pane-sharing">
+      <h1>Куда пригласить человека?</h1>
+      <p class="lead">Ссылка откроет чат Telegram со всеми файлами в нём.</p>
+      <div class="group">
+        <div class="row task-row"><div class="row-label"><b>Диск</b><small id="shareDriveChat"></small></div><button class="btn" id="shareDrive">Выбрать диск</button></div>
+        <div class="row task-row"><div class="row-label"><b>Фотоархив</b><small id="sharePhotoChat"></small></div><button class="btn" id="sharePhotos">Выбрать фотоархив</button></div>
       </div>
     </section>
 
     <!-- ── 2. Бот ────────────────────────────────────────────────────── -->
     <section class="pane" id="pane-bot">
-      <h1>Бот</h1>
+      <h1>Подключить бота Telegram</h1>
       <p class="note blue" id="restoreBotHint" hidden>Для восстановления вставьте токен бота, который отправлял файлы в ваш чат. После проверки мы вернёмся к восстановлению.</p>
-      <p class="lead">Бот — это «почтальон», который будет складывать файлы в ваш канал. Создаётся он в самом Telegram, за минуту, бесплатно.</p>
+      <p class="lead">Бот отправляет файлы в ваш чат. Создайте его через @BotFather или вставьте токен бота, который у вас уже есть.</p>
 
-      <div class="group-title">Что сделать в Telegram</div>
-      <div class="group" style="padding: 18px 20px">
+      <details class="group" style="padding: 14px 20px">
+        <summary>Как создать бота в Telegram</summary>
         <ol class="steps">
-          <li>Откройте Telegram и найдите в поиске <b>@BotFather</b> — это официальный бот Telegram с синей галочкой.</li>
+          <li>Откройте <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> — это официальный бот Telegram с синей галочкой.</li>
           <li>Нажмите <b>Запустить</b> (Start), затем отправьте команду <span class="chip">/newbot</span>.</li>
           <li>Он спросит <b>имя</b> — напишите любое, например <span class="chip">Мой архив</span>.</li>
           <li>Потом спросит <b>username</b> — он должен заканчиваться на <span class="chip">bot</span>, например <span class="chip">moy_arhiv_2026_bot</span>. Если занят — придумайте другой.</li>
           <li>В ответ придёт сообщение со строкой вида<br><span class="chip">1234567890:AAF5x...KpQ</span> — это токен. Скопируйте его целиком и вставьте ниже.</li>
         </ol>
-      </div>
+      </details>
 
       <div class="group">
         <div class="row row-stack">
           <label class="field-label" for="botToken">Токен бота</label>
-          <input type="text" id="botToken" class="mono" placeholder="1234567890:AAF5x...KpQ" autocomplete="off" spellcheck="false">
+          <input type="password" id="botToken" class="mono" placeholder="1234567890:AAF5x...KpQ" autocomplete="off" spellcheck="false">
           <p class="hint">Токен — это пароль от бота. Он сохранится только на этом компьютере.</p>
         </div>
       </div>
@@ -188,10 +169,10 @@
 
       <!-- Управление с телефона — это про бота, поэтому живёт здесь,
            а не в конце шагов настройки архива -->
-      <div class="group-title">Управление из Telegram</div>
+      <div class="group-title">Команды и гости</div>
       <div class="group">
         <div class="row">
-          <div class="row-label"><b>Отвечать на команды в Telegram</b><small id="botText">—</small></div>
+          <div class="row-label"><b>Принимать команды и автоматически закрывать доступ гостей</b><small id="botText">—</small></div>
           <div class="row-side">
             <span class="pill" id="botPill">—</span>
             <button class="btn" id="botToggle">—</button>
@@ -227,7 +208,7 @@
     <!-- ── Куда складывать ───────────────────────────────────────────── -->
     <section class="pane" id="pane-chat">
       <h1>Куда складывать</h1>
-      <p class="lead">Нужна приватная <b>группа с темами</b>. Темы — это папки внутри группы: программа заведёт «2019», «2020», «2021» и разложит снимки по годам сама. В канале тем не бывает, поэтому берём именно группу.</p>
+      <p class="lead">Выберите приватную группу или канал, куда будут отправляться фото и видео. Если нужны папки по годам, используйте группу с включёнными темами.</p>
 
       <div class="options">
         <button class="option option-primary" id="optionCreate" aria-pressed="true">
@@ -260,7 +241,7 @@
 
         <div class="note" id="needAccount" hidden>
           Создать группу может только ваш аккаунт — у ботов такого права нет.
-          <a href="#" data-go="account">Откройте «Ваш аккаунт» и войдите</a>, это займёт минуту.
+          <a href="#" data-setup="account" data-return="chat">Подключите аккаунт Telegram</a>, это займёт минуту.
           Либо выберите «У меня уже есть» и подключите готовую группу.
         </div>
       </div>
@@ -304,7 +285,7 @@
     <!-- ── 4. Аккаунт ────────────────────────────────────────────────── -->
     <section class="pane" id="pane-account">
       <h1>Ваш аккаунт Telegram</h1>
-      <p class="lead">Нужен по двум причинам. Первая: бот не умеет отправлять файлы тяжелее 50 МБ, а видео с iPhone почти всегда тяжелее. Вторая: бот не может создать группу — а ваш аккаунт может, и тогда следующий шаг сделается за вас одной кнопкой.</p>
+      <p class="lead">Войдите, чтобы создавать группы из Cloudtelega и загружать или скачивать файлы, которые слишком велики для бота.</p>
 
       <div class="note">
         <b>Что важно понимать.</b> После входа на компьютере сохранится «ключ от вашего аккаунта» — строка в файле
@@ -316,7 +297,7 @@
       <div class="group-title">Получите api_id и api_hash</div>
       <div class="group" style="padding: 18px 20px">
         <ol class="steps">
-          <li>Откройте в браузере <b>my.telegram.org</b> и войдите по своему номеру телефона (код придёт в Telegram).</li>
+          <li>Откройте <a href="https://my.telegram.org" target="_blank" rel="noreferrer">my.telegram.org</a> и войдите по своему номеру телефона (код придёт в Telegram).</li>
           <li>Выберите <b>API development tools</b>.</li>
           <li>Заполните форму: <b>App title</b> и <b>Short name</b> — любые, например <span class="chip">cloudtelega</span>. Platform — <b>Desktop</b>. Остальное можно не трогать.</li>
           <li>Нажмите <b>Create application</b>. На следующей странице будут <b>App api_id</b> (число) и <b>App api_hash</b> (длинная строка) — их и вставьте ниже.</li>
@@ -452,21 +433,18 @@
     <section class="pane" id="pane-finish">
       <h1>Создать копию</h1>
       <p class="lead" id="backupNext" role="status"></p>
-      <label class="hint"><input type="checkbox" id="usePhotoSettings"> Использовать настройки фотоархива для отправки в ленту</label>
-
-      <div class="group">
-        <div class="row"><div class="row-label"><b>Бот</b><small id="sumBotText">—</small></div><span class="pill" id="sumBot">—</span></div>
-        <div class="row"><div class="row-label"><b>Канал</b><small id="sumChatText">—</small></div><span class="pill" id="sumChat">—</span></div>
-        <div class="row"><div class="row-label"><b>Аккаунт для больших файлов</b><small id="sumAccText">—</small></div><span class="pill" id="sumAcc">—</span></div>
-        <div class="row"><div class="row-label"><b>Папки</b><small id="sumPathText">—</small></div><span class="pill" id="sumPath">—</span></div>
-      </div>
+      <p class="hint" id="backupDestination"></p>
+      <details class="backup-options">
+        <summary>Дополнительные настройки отправки</summary>
+        <label class="hint"><input type="checkbox" id="usePhotoSettings"> Использовать настройки фотоархива для отправки в ленту</label>
+      </details>
 
       <div class="btn-row">
-        <button class="btn" data-go="bot" id="backupBot" hidden>Подключить бота</button>
+        <button class="btn" data-setup="bot" data-return="finish" id="backupBot" hidden>Подключить бота</button>
         <button class="btn" data-go="chat" id="backupChat" hidden>Выбрать чат</button>
         <button class="btn btn-primary" id="doScan">Проверить папки</button>
         <button class="btn btn-primary" id="doSend" hidden>Сохранить оригиналы</button>
-        <button class="btn" id="goRestore" data-go="archive" hidden>Восстановить файлы</button>
+        <button class="btn" id="goRestore" data-go="restore" hidden>Восстановить файлы</button>
         <button class="btn btn-danger" id="doStop" hidden>Остановить</button>
       </div>
 
@@ -604,6 +582,16 @@
 
     <!-- ── Диск ──────────────────────────────────────────────────────── -->
     <section class="pane pane-wide" id="pane-drive">
+      <div class="note blue" id="driveWhere" hidden>
+        <b>Подключите чат для диска</b>
+        <p id="driveSetupHint"></p>
+        <div class="btn-row">
+          <button class="btn btn-primary" data-setup="bot" data-return="drive" id="driveConnectBot" hidden>Подключить бота</button>
+          <button class="btn btn-primary" id="drivePick">Выбрать существующий чат</button>
+          <button class="btn" id="driveCreate">Создать новый чат</button>
+        </div>
+      </div>
+      <div id="driveContent" hidden>
       <div class="drive-actions">
         <button class="btn btn-icon" id="driveNewFolder" title="Новая папка">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6.4a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2V7.4Z"/><path d="M11 11.4v4.2M8.9 13.5h4.2"/></svg>
@@ -618,16 +606,6 @@
           <span>Загрузить</span>
         </button>
         <input type="file" id="driveFileInput" multiple hidden>
-      </div>
-
-      <div class="note blue" id="driveWhere" hidden>
-        <b>Диску нужен свой чат в Telegram</b>
-        Приватная группа с темами: темы работают как папки. Отдельная от снимков — потому что
-        к диску вы будете пускать посторонних, а снимки показывать им ни к чему.
-        <div class="btn-row">
-          <button class="btn btn-primary" id="driveCreate">Создать за меня</button>
-          <button class="btn" id="drivePick">У меня уже есть</button>
-        </div>
       </div>
 
       <div class="drive-sticky">
@@ -711,6 +689,7 @@
           <input type="file" id="driveDirInput" webkitdirectory directory multiple hidden>
         </div>
       </div>
+      </div>
     </section>
 
     <!-- ── Как устроен диск: своя страница настроек, не общая ────────────
@@ -773,8 +752,17 @@
     </section>
 
     <section class="pane" id="pane-access">
-      <p class="lead" id="accessLead">Ссылка-приглашение с собственным сроком. Когда срок выходит, программа убирает человека из чата — <b>убирает, а не банит</b>: захотите — пустите снова по новой ссылке.</p>
-
+      <h1>Доступ по ссылке</h1>
+      <p class="lead" id="accessLead"></p>
+      <div class="btn-row" id="accessSetup" hidden>
+        <button class="btn btn-primary" data-setup="bot" data-return="access" id="accessConnectBot">Подключить бота</button>
+        <button class="btn" id="accessSelectChat">Выбрать чат</button>
+      </div>
+      <div id="accessContent" hidden>
+      <p class="note" id="accessAutomation">
+        Чтобы Cloudtelega вовремя закрывала доступ гостей, включите приём команд и оставьте программу открытой.
+        <button class="btn" data-setup="bot" data-return="access">Настройки бота</button>
+      </p>
       <div class="grid2" id="accessNumbers"></div>
 
       <div class="group-title">Новая ссылка</div>
@@ -818,51 +806,40 @@
       </div>
       <div class="group" id="accessGuests"></div>
 
-      <div class="note">
-        <b>Как это работает.</b> Срок жизни ссылки Telegram сторожит сам. А вот выгнать того,
-        кто уже вошёл, он не умеет — это делает программа: раз в пять минут смотрит, у кого
-        вышло время, и убирает из чата. Значит, для автоматического закрытия доступа программа
-        должна быть запущена; если она стояла выключенной, всё просроченное закроется при
-        следующем запуске.
       </div>
     </section>
 
     <!-- ── База ──────────────────────────────────────────────────────── -->
-    <section class="pane" id="pane-archive">
-      <div class="workflow-card restore-workflow">
-        <h1>Восстановить файлы</h1>
-        <ol class="workflow-steps" aria-label="Шаги восстановления">
-          <li id="restoreStepChat">Чат Telegram</li>
-          <li id="restoreStepFind">Поиск копии</li>
-          <li id="restoreStepDownload">Скачивание</li>
-        </ol>
-        <p id="restoreHint"></p>
-        <p class="hint" id="restoreFolderHint" hidden>Файлы сохраняются в одну папку. Если имя занято, программа подберёт другое.</p>
-        <div class="btn-row">
-          <button class="btn btn-primary" id="restoreFiles" hidden>Выбрать папку и скачать</button>
-          <button class="btn btn-primary" id="loadBackupIndex" hidden>Найти копию в Telegram</button>
-          <button class="btn btn-primary" id="restoreChat" hidden>Выбрать чат</button>
-          <button class="btn btn-primary" id="restoreBot" hidden>Подключить бота</button>
-        </div>
-        <p class="note blue" id="restoreStatus" role="status" hidden></p>
-        <details id="restoreByMessage" hidden>
-          <summary>Другой чат или поиск по номеру сообщения</summary>
-          <div class="btn-row">
-            <button class="btn" id="restoreChangeChat">Сменить чат</button>
-            <button class="btn" id="restoreSearchAgain">Найти копию заново</button>
-          </div>
-          <div class="btn-row">
-            <label for="restoreMessage">Номер сообщения со списком</label>
-            <input type="number" id="restoreMessage" min="1" step="1" inputmode="numeric">
-            <button class="btn" id="loadBackupMessage">Загрузить список</button>
-          </div>
-        </details>
-        <details id="restoreIssues" hidden>
-          <summary>Файлы, которые не удалось восстановить</summary>
-          <ul id="restoreIssueList"></ul>
-        </details>
+    <section class="pane" id="pane-restore">
+      <h1>Восстановить файлы</h1>
+      <p class="lead" id="restoreHint"></p>
+      <p class="hint" id="restoreFolderHint" hidden>Файлы сохраняются в одну папку. Если имя занято, программа подберёт другое.</p>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="restoreFiles" hidden>Выбрать папку и скачать</button>
+        <button class="btn btn-primary" id="loadBackupIndex" hidden>Найти копию в Telegram</button>
+        <button class="btn btn-primary" id="restoreChat" hidden>Выбрать чат</button>
+        <button class="btn btn-primary" id="restoreBot" hidden>Подключить бота</button>
       </div>
+      <p class="note blue" id="restoreStatus" role="status" hidden></p>
+      <details id="restoreByMessage" hidden>
+        <summary>Другой чат или поиск по номеру сообщения</summary>
+        <div class="btn-row">
+          <button class="btn" id="restoreChangeChat">Сменить чат</button>
+          <button class="btn" id="restoreSearchAgain">Найти копию заново</button>
+        </div>
+        <div class="btn-row">
+          <label for="restoreMessage">Номер сообщения со списком</label>
+          <input type="number" id="restoreMessage" min="1" step="1" inputmode="numeric">
+          <button class="btn" id="loadBackupMessage">Загрузить список</button>
+        </div>
+      </details>
+      <details id="restoreIssues" hidden>
+        <summary>Файлы, которые не удалось восстановить</summary>
+        <ul id="restoreIssueList"></ul>
+      </details>
+    </section>
 
+    <section class="pane" id="pane-archive">
       <h2>Содержимое архива</h2>
       <div class="grid2" id="archiveNumbers"></div>
 

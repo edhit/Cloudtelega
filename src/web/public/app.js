@@ -394,96 +394,42 @@ const humanSize = (bytes) => {
 // Что подгрузить, открывая страницу
 const PANE_LOAD = {
   archive: () => loadArchive(),
+  restore: () => loadArchive(),
+  sharing: () => renderSharingChoices(),
   home: () => loadHome(),
   drive: () => loadDrive(),
   access: () => loadAccess(),
   sync: () => loadSync(),
   profile: () => loadProfile(),
   folders: () => loadDevices(),
-  finish: () => runChecks(),
+  finish: () => renderJob(lastJob ?? {}),
   chat: () => updateCreateAvailability(),
   prefs: () => renderPreview(),
 };
 
-/**
- * Порядок первой настройки — один список на всю программу. По нему и список
- * дел на главной, и кнопка «Дальше» внизу страницы: раньше «дальше» были
- * разбросаны по страницам, и после перегруппировки во вкладки цепочка
- * порвалась — с настроек фотоархива не вело никуда.
- */
-const SETUP = [
-  {
-    pane: 'bot',
-    title: 'Бот',
-    about: 'От его имени уходят файлы',
-    go: 'Подключить',
-    done: () => Boolean(state?.settings.botTokenSet),
-    what: () => (state?.bot?.running ? 'подключён, на связи' : 'подключён'),
-  },
-  {
-    pane: 'chat',
-    title: 'Куда складывать снимки',
-    about: 'Приватная группа в Telegram — ваш архив',
-    go: 'Выбрать',
-    done: () => Boolean(state?.settings.chatId),
-    // Пустое название — не «нет названия», а «не успели узнать»: ?? тут
-    // не спасает, пустая строка пройдёт мимо него
-    what: () => state?.settings.chats?.[String(state.settings.chatId)]?.title || 'группа выбрана',
-  },
-  {
-    pane: 'folders',
-    title: 'Откуда брать файлы',
-    about: 'Папки с фото на этом компьютере или на телефоне',
-    go: 'Указать',
-    done: () => (state?.settings.scanPaths?.length ?? 0) > 0,
-    what: () => {
-      const n = state.settings.scanPaths.length;
-      return `${n} ${plural(n, 'папка', 'папки', 'папок')}`;
-    },
-  },
-  {
-    pane: 'account',
-    title: 'Вход в аккаунт',
-    about: 'Нужен для больших файлов и скачивания вложений, которые бот не может скачать',
-    go: 'Войти',
-    optional: true,
-    done: () => Boolean(state?.settings.sessionSet),
-    what: () => 'вход выполнен',
-  },
-];
+let setupReturn = null;
 
-/** Первый невыполненный шаг — на него и зовём. */
-const nextStep = () => SETUP.find((step) => !step.done());
+function openSetup(pane, target) {
+  setupReturn = { pane, target };
+  show(pane);
+}
 
-/**
- * Кнопка «Дальше» внизу страницы — пока настройка не закончена. Потом это
- * просто мусор: человек ходит по вкладкам сам, и звать его некуда.
- */
 function stepLinks(panes) {
   const row = $('#stepNext');
-  const here = SETUP.findIndex((step) => panes.includes(step.pane));
-  const next = here < 0 ? null
-    : SETUP.find((step) => !step.done() && !step.optional) ?? { pane: 'finish', title: 'Создать копию' };
-
-  // Зовём дальше только когда с этим шагом покончено: торопить человека
-  // с недоделанного шага — значит гонять его туда-обратно
-  const ready = here >= 0 && SETUP[here].done();
-  row.hidden = !next || !ready || panes.includes('finish');
+  const connectedChat = panes.includes('chat') && state?.settings.chatId;
+  const returnTarget = panes.includes(setupReturn?.pane) ? setupReturn.target : null;
+  row.hidden = !returnTarget && !connectedChat;
   if (row.hidden) return;
 
-  // «Настройки» — это настройки чего? Если шаг в другом разделе, называем его
-  const to = PANE_OWNER.get(next.pane);
-  const app = to ? SECTIONS.find((sec) => sec.id === to) : null;
-  const tab = tabOf(next.pane, to ?? openStorage);
-  $('#stepNextBtn').textContent = app && to !== PANE_OWNER.get(panes[0])
-    ? `Дальше: ${app.title} · ${tab?.label ?? next.title} →`
-    : `Дальше: ${next.title.toLowerCase()} →`;
-  $('#stepNextBtn').onclick = () => show(next.pane);
+  const next = returnTarget ?? 'finish';
+  $('#stepNextBtn').textContent = returnTarget ? 'Назад к задаче' : 'Перейти к созданию копии';
+  $('#stepNextBtn').onclick = () => show(next);
 }
 
 function show(pane) {
-  if (pane !== 'bot') connectingRestoreBot = false;
-  $('#restoreBotHint').hidden = !connectingRestoreBot;
+  if (pane !== setupReturn?.pane) setupReturn = null;
+  $('#restoreBotHint').hidden = !(pane === 'bot' && setupReturn?.target === 'restore');
+  if (['bot', 'account', 'profile'].includes(pane)) $('#sideSettings').open = true;
   // Пункт меню может указывать на раздел, а не на страницу: у раздела своей
   // страницы нет, открываем его первую вкладку
   const section = SECTIONS.find((sec) => sec.id === pane && !document.getElementById(`pane-${pane}`));
@@ -515,7 +461,11 @@ function show(pane) {
 
 $$('#nav button[data-pane], #navExtra button[data-pane]').forEach((b) =>
   b.addEventListener('click', () => show(b.dataset.pane)));
-$$('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
+$$('[data-go]').forEach((b) => b.addEventListener('click', (event) => {
+  event.preventDefault();
+  show(b.dataset.go);
+}));
+$$('[data-setup]').forEach((b) => b.addEventListener('click', () => openSetup(b.dataset.setup, b.dataset.return)));
 
 
 
@@ -539,23 +489,19 @@ const APPS = [
   {
     id: 'drive',
     title: 'Диск',
-    about: 'Любые файлы: документы, архивы, музыка. Папками и с поиском.',
     tint: '#007aff',
     icon: '<path d="M6.6 17.4a3.9 3.9 0 0 1-.4-7.8 4.9 4.9 0 0 1 9.4-1.2 3.5 3.5 0 0 1 .3 7H6.6Z"/><path d="M11 14.4V9.6"/><path d="m8.9 11.5 2.1-2 2.1 2"/>',
     // Чат хранилища: диску можно отвести свой, иначе он делит чат со снимками
     chat: () => state?.settings.driveChatId || state?.settings.chatId,
     tabs: [
       { panes: ['drive'], label: 'Файлы' },
-      { panes: ['access'], label: 'Доступ' },
+      { panes: ['access'], label: 'Поделиться' },
       { panes: ['drive-prefs', 'sync'], label: 'Настройки' },
     ],
-    ready: () => Boolean(state?.settings.driveChatId || state?.settings.chatId),
-    stat: () => (home?.drive?.files ? `${home.drive.files} файлов · ${humanSize(home.drive.bytes)}` : 'Пусто — перетащите файлы'),
   },
   {
     id: 'archive',
     title: 'Фотоархив',
-    about: 'Снимки с телефона и дисков — по годам, без повторов.',
     tint: '#34c759',
     icon: '<rect x="3" y="5.6" width="16" height="11.4" rx="2.4"/><circle cx="11" cy="11.3" r="3"/><path d="M7.4 5.6l1-1.8h5.2l1 1.8"/>',
     chat: () => state?.settings.chatId,
@@ -567,13 +513,12 @@ const APPS = [
      * это один разговор, а не два.
      */
     tabs: [
-      { panes: ['archive'], label: 'Снимки и восстановление' },
+      { panes: ['archive'], label: 'Снимки' },
+      { panes: ['restore'], label: 'Восстановить' },
       { panes: ['folders', 'finish'], label: 'Создать копию' },
-      { panes: ['access'], label: 'Доступ' },
+      { panes: ['access'], label: 'Поделиться' },
       { panes: ['chat', 'prefs', 'sync'], label: 'Настройки' },
     ],
-    ready: () => Boolean(state?.settings.chatId),
-    stat: () => (home?.photos?.n ? `${home.photos.n} снимков · ${humanSize(home.photos.bytes)}` : 'Пока пусто'),
   },
 ];
 
@@ -705,14 +650,6 @@ function renderStorageChat(app) {
   }
 }
 
-function appIcon(app) {
-  const span = document.createElement('span');
-  span.className = 'app-icon';
-  span.style.setProperty('--tint', app.tint);
-  span.innerHTML = `<svg viewBox="0 0 22 22" aria-hidden="true">${app.icon}</svg>`;
-  return span;
-}
-
 const HOME_ITEM = {
   id: 'home',
   title: 'Главная',
@@ -731,6 +668,7 @@ function renderNavList(list, items) {
     const li = document.createElement('li');
     const btn = document.createElement('button');
     btn.dataset.pane = app.id;
+    btn.setAttribute('aria-label', app.title);
     btn.innerHTML = `<svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true">${app.icon}</svg>`;
     const label = document.createElement('span');
     label.className = 'nav-label';
@@ -744,115 +682,34 @@ function renderNavList(list, items) {
 
 /* ── главный экран ───────────────────────────────────────────────────────── */
 
-let home = null;
-
-async function loadHome() {
-  home = await api('/api/home').catch(() => null);
-
+function loadHome() {
   const label = profileData?.displayName || (state?.profile === 'default' ? 'Основной' : state?.profile);
-  $('#homeTitle').textContent = label ? `Облако: ${label}` : 'Cloudtelega';
   avatarStyle($('#homeAvatar'), {
     name: state?.profile ?? 'default',
     hasAvatar: state?.profiles?.find((p) => p.active)?.hasAvatar ?? false,
     letter: label,
   });
-
-  renderAppTiles();
-
-  const total = (home?.photos?.bytes ?? 0) + (home?.drive?.bytes ?? 0);
-  $('#homeNumbers').innerHTML = `
-    <div class="stat"><b>${humanSize(total)}</b><small>всего в Telegram — место не ограничено</small></div>
-    <div class="stat"><b>${(home?.photos?.n ?? 0) + (home?.drive?.files ?? 0)}</b><small>файлов под присмотром</small></div>`;
-
-  renderSetupList();
 }
 
-/**
- * Что осталось настроить — списком, где у каждого шага своя кнопка.
- * Раньше тут была одна строка «осталось подключить: бот, чат…» и одна
- * кнопка: сделал шаг — возвращайся сюда и гадай, какой следующий.
- */
-/** Версия — мелко внизу меню: назвать её проще, чем искать в файлах. */
 function renderVersion() {
-  const box = $('#appVersion');
-  if (box) box.textContent = state?.version ? `Версия ${state.version}` : '';
+  $('#appVersion').textContent = state?.version ? `Версия ${state.version}` : '';
 }
 
-function renderSetupList() {
-  const left = SETUP.filter((step) => !step.done());
-  const need = left.filter((step) => !step.optional);
-  $('#homeSetup').hidden = !left.length;
-  if (!left.length) return;
-
-  $('#homeSetupTitle').textContent = need.length
-    ? `Осталось настроить: ${need.length} ${plural(need.length, 'шаг', 'шага', 'шагов')}`
-    : 'Можно настроить ещё';
-
-  const box = $('#homeSetupList');
-  box.innerHTML = '';
-  for (const step of SETUP) {
-    const done = step.done();
-    const row = document.createElement('div');
-    row.className = 'row';
-
-    const glyph = document.createElement('span');
-    glyph.className = `row-glyph ${done ? 'green' : 'blue'}`;
-    glyph.innerHTML = done
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 12.4 3.6 3.6 7.4-7.8"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.6"/></svg>';
-
-    const label = document.createElement('div');
-    label.className = 'row-label';
-    const b = document.createElement('b');
-    b.textContent = step.title;
-    const small = document.createElement('small');
-    // Сделанный шаг говорит, чем он кончился; несделанный — зачем он нужен
-    small.textContent = done ? step.what() : step.about + (step.optional ? ' · можно позже' : '');
-    label.append(b, small);
-    row.append(glyph, label);
-
-    if (done) {
-      const pill = document.createElement('span');
-      pill.className = 'pill ok';
-      pill.textContent = 'готово';
-      row.append(pill);
-    } else {
-      const go = document.createElement('button');
-      go.className = `btn ${step === nextStep() ? 'btn-primary' : ''}`;
-      go.textContent = step.go;
-      go.addEventListener('click', () => show(step.pane));
-      row.append(go);
-    }
-    box.append(row);
+function renderSharingChoices() {
+  for (const [element, storage] of [['#shareDriveChat', 'drive'], ['#sharePhotoChat', 'archive']]) {
+    const chat = storageById(storage).chat();
+    $(element).textContent = chat
+      ? state?.settings.chats?.[String(chat)]?.title || 'Чат подключён'
+      : 'Сначала подключите чат';
   }
 }
 
-function renderAppTiles() {
-  const box = $('#appTiles');
-  box.innerHTML = '';
-
-  for (const app of APPS) {
-    const tile = document.createElement('button');
-    tile.className = 'app-tile';
-    tile.style.setProperty('--tint', app.tint);
-    tile.dataset.ready = String(app.ready());
-
-    const title = document.createElement('b');
-    title.textContent = app.title;
-    const about = document.createElement('small');
-    about.textContent = app.about;
-    const stat = document.createElement('span');
-    stat.className = 'app-stat';
-    stat.textContent = app.ready() ? app.stat() : 'Нужно настроить';
-
-    tile.append(appIcon(app), title, about, stat);
-    tile.addEventListener('click', () => show(app.id));
-    box.append(tile);
-  }
+for (const [element, storage] of [['#shareDrive', 'drive'], ['#sharePhotos', 'archive']]) {
+  $(element).addEventListener('click', () => {
+    openStorage = storage;
+    show('access');
+  });
 }
-
-
-
 
 /* ── чипы: показываем имена, а не технические идентификаторы ─────────────── */
 
@@ -1094,7 +951,7 @@ async function switchProfile(name, label) {
   profileData = null;
   await refresh();
   toast(`Профиль: ${label ?? name}`);
-  show('start');
+  show('home');
 }
 
 function renderProfiles() {
@@ -1228,47 +1085,57 @@ async function refresh() {
 
   renderBot();
   updateCreateAvailability();
+  stepLinks($$('.pane.active').map((pane) => pane.id.slice(5)));
 }
+
+setInterval(async () => {
+  if (!$('#pane-bot').classList.contains('active') || state?.locked) return;
+  try {
+    const current = await api('/api/bot/status');
+    state.bot = current;
+    renderBot();
+  } catch {
+    // The local server may have shut down.
+  }
+}, 5000);
 
 /* ── бот: слушает команды с телефона ─────────────────────────────────────── */
 
-/**
- * Бот включается сам вместе с мастером — отдельную команду в терминале
- * запускать не нужно. Здесь только видно, работает он или нет.
- */
 function renderBot() {
-  const bot = state?.bot ?? { running: false };
-  const s = state?.settings ?? {};
-  const ready = Boolean(s.botTokenSet && (s.admins ?? []).length);
-
+  const bot = state?.bot ?? {};
+  const settings = state?.settings ?? {};
+  const ready = Boolean(settings.botTokenSet && settings.admins?.length);
   const toggle = $('#botToggle');
   toggle.textContent = bot.running ? 'Выключить' : 'Включить';
-  toggle.disabled = !ready;
+  toggle.disabled = !ready && !bot.running;
   toggle.dataset.action = bot.running ? 'stop' : 'start';
 
-  if (bot.running) {
-    pill($('#botPill'), 'ok', 'на связи');
-    $('#botText').textContent =
-      'Бот уже написал вам в Telegram — командуйте оттуда: /send, /status, /random. ' +
-      'Слушает, пока открыта эта программа.';
-    return;
+  let label = 'Выключено';
+  let message = ready
+    ? 'Включайте, если хотите давать команды из Telegram или закрывать доступ гостей по сроку.'
+    : 'Сначала подключите бота и добавьте человека, который сможет давать ему команды.';
+  if (bot.connected) {
+    label = 'На связи';
+    message = 'Можно отправлять команды боту. Напишите /help в личном чате с ним.';
+  } else if (bot.retryAt) {
+    label = 'Пауза';
+    message = `Связь с Telegram недоступна. Следующая попытка около ${new Date(bot.retryAt).toLocaleTimeString()}.`;
+  } else if (bot.running) {
+    label = 'Подключение';
+    message = 'Ждём ответа от Telegram.';
+  } else if (bot.error) {
+    label = 'Остановлено';
+    message = bot.error;
   }
-
-  pill($('#botPill'), ready ? '' : 'warn', ready ? 'выключен' : 'не готов');
-  $('#botText').textContent = ready
-    ? 'Включите — и командуйте архивом из Telegram, не подходя к компьютеру'
-    : bot.error
-      ? `Не запустился: ${bot.error}`
-      : !s.botTokenSet
-        ? 'Сначала подключите бота — он в блоке «Этот профиль»'
-        : 'Сначала укажите здесь же, кто может им командовать';
+  pill($('#botPill'), bot.connected ? 'ok' : bot.error ? 'warn' : '', label);
+  $('#botText').textContent = message;
 }
 
 $('#botToggle').addEventListener('click', (e) => guard(e.target, async () => {
   const stopping = e.target.dataset.action === 'stop';
   await api(stopping ? '/api/bot/stop' : '/api/bot/start', {});
   await refresh();
-  toast(stopping ? 'Бот выключен' : 'Бот на связи — посмотрите Telegram');
+  toast(stopping ? 'Приём команд выключен' : 'Подключаем приём команд');
 }));
 
 /* ── бот ─────────────────────────────────────────────────────────────────── */
@@ -1278,15 +1145,16 @@ $('#saveBot').addEventListener('click', (e) => guard(e.target, async () => {
   if (!token && !state?.settings.botTokenSet) throw new Error('Вставьте токен от @BotFather');
   if (token) await api('/api/settings', { TELEGRAM_BOT_TOKEN: token });
 
-  const checks = await api('/api/checks', {});
+  const checks = await api('/api/checks', { scope: 'bot' });
   if (checks.bot?.ok) {
     pill($('#botStatus'), 'ok', `@${checks.bot.username}`);
     toast(`Бот @${checks.bot.username} на связи`);
     $('#botToken').value = '';
     await refresh();
-    if (connectingRestoreBot) show('archive');
+    if (setupReturn?.pane === 'bot') show(setupReturn.target);
   } else {
-    pill($('#botStatus'), 'err', 'токен не подошёл');
+    const wrongToken = [401, 404].includes(checks.bot?.code);
+    pill($('#botStatus'), 'err', wrongToken ? 'Токен не принят' : 'Связь не проверена');
     throw new Error(checks.bot?.problem ?? 'Telegram не принял этот токен — скопируйте его целиком');
   }
 }));
@@ -1362,7 +1230,7 @@ $('#detectChat').addEventListener('click', (e) => guard(e.target, async () => {
 }));
 
 async function checkChat() {
-  const checks = await api('/api/checks', {});
+  const checks = await api('/api/checks', { scope: 'chat' });
   if (checks.chat?.ok) {
     pill($('#chatStatus'), 'ok', checks.chat.title);
     await refresh();
@@ -1404,7 +1272,9 @@ function renderLogin(login) {
     clearInterval(loginPoll);
     loginPoll = null;
     toast('Аккаунт подключён — большие файлы теперь тоже уйдут');
-    refresh();
+    refresh().then(() => {
+      if (setupReturn?.pane === 'account') show(setupReturn.target);
+    }).catch((err) => toast(err.message, true));
   } else if (login.stage === 'error') {
     pill($('#accountStatus'), 'err', 'не вышло');
     clearInterval(loginPoll);
@@ -2505,7 +2375,16 @@ async function loadDrive({ append = false } = {}) {
   drive.total = data.total;
   drive.rows = append ? [...drive.rows, ...data.rows] : [...data.rows];
 
-  $('#driveWhere').hidden = Boolean(data.chatId);
+  const settings = state?.settings ?? {};
+  const driveReady = Boolean(data.chatId && (settings.botTokenSet || settings.sessionSet));
+  $('#driveContent').hidden = !driveReady;
+  $('#driveWhere').hidden = driveReady;
+  $('#driveConnectBot').hidden = Boolean(settings.botTokenSet);
+  $('#drivePick').hidden = !settings.botTokenSet;
+  $('#driveCreate').hidden = !settings.botTokenSet;
+  $('#driveSetupHint').textContent = settings.botTokenSet
+    ? 'Выберите существующий чат или создайте отдельный чат для документов и файлов.'
+    : 'Чтобы выбрать чат и отправлять в него файлы, подключите бота Telegram.';
   driveChatInfo = data.chat ?? null;
   renderStorageChat(storageById('drive'));
 
@@ -3676,6 +3555,7 @@ $('#driveFolders').addEventListener('change', () => guard(null, async () => {
 
 // Чат меняют прямо из шапки хранилища — у каждого свой способ его выбрать
 $('#storageChat').addEventListener('click', (e) => guard(e.target.closest('button'), async () => {
+  if (!state?.settings.botTokenSet) return openSetup('bot', openStorage === 'drive' ? 'drive' : 'chat');
   if (openStorage === 'drive') return pickDriveChat();
   show('chat');
   toast('Чат для снимков выбирается на шаге «Куда складывать»');
@@ -3796,6 +3676,10 @@ async function pickDriveChat() {
 }
 
 async function createDriveChat() {
+  if (!state?.settings.sessionSet) {
+    openSetup('account', 'drive');
+    return;
+  }
   const title = await askText({
     title: 'Название группы для диска',
     text: 'Программа создаст приватную супергруппу с темами и сделает бота администратором.',
@@ -3898,23 +3782,29 @@ $('#syncPull').addEventListener('click', (e) => guard(e.target, async () => {
 let accessData = null;
 
 async function loadAccess() {
-  accessData = await api('/api/access', { chatId: activeStorageChat() }).catch((err) => {
+  const chatId = activeStorageChat();
+  const settings = state?.settings ?? {};
+  const ready = Boolean(chatId && settings.botTokenSet);
+  $('#accessContent').hidden = !ready;
+  $('#accessSetup').hidden = ready;
+  $('#accessConnectBot').hidden = Boolean(settings.botTokenSet);
+  $('#accessSelectChat').hidden = !settings.botTokenSet || Boolean(chatId);
+  const storage = storageById(openStorage);
+  const chat = settings.chats?.[String(chatId)]?.title || chatId;
+  $('#accessLead').textContent = ready
+    ? `Ссылка даст доступ к чату «${chat}». Укажите, кого и на какой срок пригласить.`
+    : settings.botTokenSet
+      ? `Сначала выберите чат для хранилища «${storage.title}».`
+      : 'Подключите бота Telegram. Он сможет создавать ссылки и закрывать доступ.';
+  $('#accessAutomation').hidden = Boolean(state?.bot?.connected);
+  if (!ready) return;
+
+  const result = await api('/api/access', { chatId }).catch((err) => {
     toast(err.message, true);
     return null;
   });
-  if (!accessData) return;
-
-  // Человек должен видеть, куда именно он сейчас кого-то пускает
-  const lead = $('#accessLead');
-  lead.textContent = 'Кого вы пускаете в ';
-  const where = document.createElement('b');
-  where.textContent = storageById(openStorage)?.title ?? 'хранилище';
-  lead.append(
-    where,
-    '. Ссылка-приглашение со своим сроком: когда срок выходит, программа убирает человека из чата — ',
-    Object.assign(document.createElement('b'), { textContent: 'убирает, а не банит' }),
-    ': захотите — пустите снова по новой ссылке.',
-  );
+  if (!result || chatId !== activeStorageChat()) return;
+  accessData = result;
 
   renderAccessPresets();
 
@@ -3926,6 +3816,15 @@ async function loadAccess() {
   renderAccessLinks();
   renderAccessGuests();
 }
+
+$('#accessSelectChat').addEventListener('click', (e) => guard(e.currentTarget, async () => {
+  if (openStorage === 'drive') {
+    await pickDriveChat();
+    await loadAccess();
+  } else {
+    openSetup('chat', 'access');
+  }
+}));
 
 function renderAccessPresets() {
   const seg = $('#segAccess');
@@ -4192,7 +4091,7 @@ async function switchFromLock(profile, label) {
   profileData = null;
   await refresh();
   toast(`Профиль: ${label}`);
-  show('start');
+  show('home');
 }
 
 function hideLock() {
@@ -4226,7 +4125,7 @@ async function submitUnlock() {
   captionSamples = null;
   await refresh();
   toast('Добро пожаловать');
-  show('start');
+  show('home');
 }
 
 $('#lockNewProfile').addEventListener('click', (e) => guard(e.target, async () => {
@@ -4430,7 +4329,6 @@ $('#refreshArchive').addEventListener('click', (e) => guard(e.target, loadArchiv
 /* ── загрузка с телефона или диска ───────────────────────────────────────── */
 
 let restoreArchiveCount = null;
-let connectingRestoreBot = false;
 
 function renderRestore(job) {
   const settings = state?.settings ?? {};
@@ -4439,12 +4337,6 @@ function renderRestore(job) {
   const needsBot = !settings.botTokenSet && (!configured || !hasFiles);
   const active = job.mode === 'restore' || job.finished === 'restore';
   const result = active ? job.result : null;
-  const step = !configured || needsBot ? 'restoreStepChat' : hasFiles ? 'restoreStepDownload' : 'restoreStepFind';
-  for (const item of $$('.workflow-steps li')) {
-    if (item.id === step) item.setAttribute('aria-current', 'step');
-    else item.removeAttribute('aria-current');
-  }
-
   $('#restoreBot').hidden = !needsBot;
   $('#restoreChat').hidden = configured || needsBot;
   $('#restoreFiles').hidden = !configured || !hasFiles;
@@ -4479,32 +4371,6 @@ function renderRestore(job) {
     item.textContent = text;
     return item;
   }));
-}
-
-async function runChecks() {
-  try {
-    await refresh();
-    const c = await api('/api/checks', {});
-    const s = state?.settings ?? {};
-
-    if (c.bot?.ok) { pill($('#sumBot'), 'ok', 'готов'); $('#sumBotText').textContent = `@${c.bot.username}`; }
-    else { pill($('#sumBot'), 'err', 'нет'); $('#sumBotText').textContent = c.bot?.problem ?? 'токен не задан'; }
-
-    if (c.chat?.ok) { pill($('#sumChat'), 'ok', 'готов'); $('#sumChatText').textContent = `${c.chat.title}${c.chat.isForum ? ' · с темами' : ''}`; }
-    else {
-      pill($('#sumChat'), s.chatId ? 'warn' : 'err', s.chatId ? 'не проверен' : 'нет');
-      const title = s.chats?.[String(s.chatId)]?.title || s.chatTitle || s.chatId;
-      $('#sumChatText').textContent = s.chatId ? [title, c.chat?.problem].filter(Boolean).join(' · ') : 'Чат не выбран';
-    }
-
-    if (c.account?.ok) { pill($('#sumAcc'), 'ok', 'готов'); $('#sumAccText').textContent = c.account.name || c.account.username || 'подключён'; }
-    else { pill($('#sumAcc'), 'warn', 'нет'); $('#sumAccText').textContent = 'файлы больше 50 МБ отправляться не будут'; }
-
-    if (s.scanPaths?.length) { pill($('#sumPath'), 'ok', `${s.scanPaths.length}`); $('#sumPathText').textContent = s.scanPaths.join(', '); }
-    else { pill($('#sumPath'), 'err', 'нет'); $('#sumPathText').textContent = 'папки не выбраны'; }
-  } catch (err) {
-    toast(err.message, true);
-  }
 }
 
 /** Текст лога целиком — его копируют, чтобы прислать или разобраться позже. */
@@ -4553,12 +4419,15 @@ function renderJob(job) {
   const hasScan = job.finished === 'scan' && !job.problem && job.summary?.count > 0;
   const scanReady = originals ? Boolean(job.preview && (hasScan || job.finished === 'send')) : hasScan;
   const sendResult = job.finished === 'send' ? job.result : null;
-  const canSend = Boolean(state?.settings.chatId && (state.settings.botTokenSet || state.settings.sessionSet));
+  const settings = state?.settings ?? {};
+  const canSend = Boolean(settings.chatId && (settings.botTokenSet || settings.sessionSet));
+  const destination = settings.chats?.[String(settings.chatId)]?.title || settings.chatId;
+  $('#backupDestination').textContent = destination ? `Чат назначения: ${destination}` : 'Чат назначения ещё не выбран.';
   const repeat = Boolean(sendResult && (sendResult.failed || sendResult.skipped || sendResult.processed < sendResult.total));
   const showSend = !running && canSend && (scanReady || (!originals && repeat));
   $('#usePhotoSettings').disabled = Boolean(running);
-  $('#backupBot').hidden = Boolean(running || state?.settings.botTokenSet || state?.settings.sessionSet);
-  $('#backupChat').hidden = Boolean(running || state?.settings.chatId || !$('#backupBot').hidden);
+  $('#backupBot').hidden = Boolean(running || !paths.length || settings.botTokenSet || settings.sessionSet);
+  $('#backupChat').hidden = Boolean(running || !paths.length || settings.chatId || !$('#backupBot').hidden);
   $('#doScan').classList.toggle('btn-primary', !showSend || !repeat);
   $('#doScan').hidden = Boolean(showSend && !sendResult);
   $('#doScan').disabled = Boolean(running || !paths.length);
@@ -4714,10 +4583,7 @@ async function chooseRestoreChat() {
   await loadArchive();
 }
 
-$('#restoreBot').addEventListener('click', () => {
-  connectingRestoreBot = true;
-  show('bot');
-});
+$('#restoreBot').addEventListener('click', () => openSetup('bot', 'restore'));
 for (const id of ['restoreChat', 'restoreChangeChat']) {
   $('#' + id).addEventListener('click', (e) => guard(e.currentTarget, chooseRestoreChat));
 }
@@ -4774,13 +4640,7 @@ refresh()
       showLock({ name: state.profile, method: me?.lock ?? 'pin', pinLength: me?.pinLength ?? 4, canCode: true, label: me?.displayName });
       return null;
     }
-    // Не настроенное облако открываем сразу на настройке, готовое — на главной
-    const ready = state.settings.botTokenSet && state.settings.chatId;
-    if (!ready) {
-      show('start');
-    } else {
-      await loadHome();
-    }
+    show('home');
     return api('/api/job').then((j) => { lastJob = j; renderJob(j); if (j.running) startPolling(); }).catch(() => {});
   })
   .catch((err) => toast(err.message, true));
