@@ -143,6 +143,7 @@ function migrate(d) {
   add('files', 'file_type', 'TEXT');
   add('files', 'video_file_id', 'TEXT');
   add('files', 'thumb_file_id', 'TEXT');
+  add('files', 'backup_original', 'INTEGER');
   add('hash_cache', 'name', 'TEXT');
   // bucket: photos — личный архив снимков, drive — файловый диск
   add('files', 'bucket', "TEXT NOT NULL DEFAULT 'photos'");
@@ -310,13 +311,13 @@ export function upsertPending(file) {
   return findByHash(file.sha256);
 }
 
-export function markSent(sha256, { method, chatId, topicId, messageId, fileId, fileUniqueId, fileType, videoFileId, thumbFileId }) {
+export function markSent(sha256, { method, chatId, topicId, messageId, fileId, fileUniqueId, fileType, videoFileId, thumbFileId, backupOriginal = false }) {
   openDb()
     .prepare(
       `UPDATE files
           SET status = 'sent', method = ?, chat_id = ?, topic_id = ?, message_id = ?, sent_at = ?,
               file_id = ?, file_unique_id = ?, file_type = ?, video_file_id = ?, thumb_file_id = ?,
-              last_error = NULL
+              backup_original = ?, last_error = NULL
         WHERE sha256 = ?`,
     )
     .run(
@@ -330,6 +331,7 @@ export function markSent(sha256, { method, chatId, topicId, messageId, fileId, f
       fileType ?? null,
       videoFileId ?? null,
       thumbFileId ?? null,
+      backupOriginal ? 1 : null,
       sha256,
     );
 }
@@ -895,14 +897,21 @@ const SHARED_FIELDS = [
   'stem_key', 'stem_name', 'ext', 'kind', 'bucket', 'folder', 'note',
   'status', 'method', 'chat_id', 'topic_id', 'message_id',
   'file_id', 'file_unique_id', 'file_type', 'video_file_id', 'thumb_file_id',
-  'sent_at', 'created_at',
+  'sent_at', 'created_at', 'backup_original',
 ];
 
-/** Записи одного хранилища — то, что уходит другим участникам. */
-export function exportRows(bucket) {
+export function countRestorablePhotos(chatId) {
   return openDb()
-    .prepare(`SELECT ${SHARED_FIELDS.join(', ')} FROM files WHERE bucket = ? AND status = 'sent' ORDER BY id`)
-    .all(bucket);
+    .prepare("SELECT COUNT(*) AS total FROM files WHERE bucket = 'photos' AND status = 'sent' AND chat_id = ?")
+    .get(chatId).total;
+}
+
+/** Записи одного хранилища — то, что уходит другим участникам. */
+export function exportRows(bucket, chatId = null) {
+  return openDb()
+    .prepare(`SELECT ${SHARED_FIELDS.join(', ')} FROM files
+              WHERE bucket = ? AND status = 'sent' AND (? IS NULL OR chat_id = ?) ORDER BY id`)
+    .all(bucket, chatId, chatId);
 }
 
 /**

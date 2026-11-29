@@ -10,7 +10,7 @@ import { config, heicMode, livePhotoMode, pairPrefer, reloadConfig } from '../co
 import { describeError } from '../errors.js';
 import { envExists, envPath, updateEnv } from '../env.js';
 import {
-  closeDb, countFiles, fileIdCoverage, listAllFolders, listFiles, listGuests, listSeenChats,
+  closeDb, countFiles, countRestorablePhotos, fileIdCoverage, listAllFolders, listFiles, listGuests, listSeenChats,
   listSeenPeople, listShareTargets, listTopics, noteShareTarget, putSeenChat, searchFiles,
   sqliteDriver, stats,
 } from '../db.js';
@@ -19,6 +19,7 @@ import { connectGuides, detectPhones, inspectMount, listMountPoints } from '../d
 import { log, humanSize, onLog } from '../logger.js';
 import { buildCaption } from '../caption.js';
 import { collect, isRunning, requestStop, runSend, sendState } from '../pipeline.js';
+import { restorePhotos } from '../restore.js';
 import { summarizeUnreadable } from '../scanner.js';
 import {
   createFolder, driveOverview, folders as driveFolders, getFileBack, moveFile,
@@ -116,7 +117,28 @@ function refreshBot() {
 
 // problem, а не error: любое поле error в ответе клиент считает отказом запроса,
 // и тогда упавшая операция переставала отображаться вовсе.
-const job = { mode: null, summary: null, problem: null, finished: null, lines: [] };
+const job = { mode: null, summary: null, problem: null, finished: null, lines: [], result: null };
+let jobProfile = null;
+let backupPreview = null;
+let syncingPhotos = false;
+
+const backupInputs = () => JSON.stringify([config.profile, config.chatId, config.scanPaths]);
+
+async function syncPhotoIndex(action) {
+  if (syncingPhotos || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+  syncingPhotos = true;
+  try {
+    return await action();
+  } finally {
+    syncingPhotos = false;
+  }
+}
+
+function jobStatus() {
+  if (jobProfile !== config.profile) return { running: false };
+  const preview = backupPreview?.inputs === backupInputs() ? backupPreview.id : null;
+  return { ...job, preview, running: Boolean(job.mode), send: sendState() };
+}
 
 // Лог держим длинным: по коротким «✗ не отправилось» причину не найти,
 // а лезть в терминал за ней человек не должен.
@@ -150,11 +172,13 @@ function mirrorLogToJob() {
  * @param {string[]} [paths] что именно обходим — у диска свои пути, не SCAN_PATHS
  */
 function beginJob(mode, firstLine, paths = config.scanPaths) {
+  jobProfile = config.profile;
   job.mode = mode;
   job.summary = null;
   job.problem = null;
   job.finished = null;
   job.lines = [];
+  job.result = null;
   note(firstLine);
   note(`Папок для обхода: ${paths.length}${paths.length ? ` — ${paths.join(', ')}` : ''}`);
   return mirrorLogToJob();
@@ -185,13 +209,17 @@ function noteUnreadable(unreadable = []) {
   note('Пока диск отдаёт ошибки, считать архив полным нельзя — не удаляйте с него ничего', 'error');
 }
 
-async function startScan() {
-  if (job.mode) throw new Error('Уже идёт другая операция');
-  const unmirror = beginJob('scan', 'Считаю файлы, хеши и даты съёмки…');
+async function startScan({ originals = false } = {}) {
+  if (job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+  if (originals && !config.scanPaths.length) throw new Error('Выберите папку с фото и видео');
+  backupPreview = null;
+  const inputs = backupInputs();
+  const unmirror = beginJob('scan', 'Ищу фото и видео…');
 
   let lastPercent = -1;
   collect({
     roots: config.scanPaths,
+    originals,
     onDateProgress: (done, total) => {
       // Раз в 10 % — чтобы лог не превратился в счётчик
       const percent = total ? Math.floor((done / total) * 10) * 10 : 0;
@@ -201,7 +229,13 @@ async function startScan() {
     },
   })
     .then(({ summary, dropped, files, unreadable }) => {
-      job.summary = { ...summary, dropped: dropped.length, unreadable: unreadable.length };
+      job.summary = {
+        ...summary,
+        dropped: dropped.length,
+        unreadable: unreadable.length,
+        sample: files.slice(0, 8).map((file) => file.relPath || file.name),
+      };
+      if (originals && files.length) backupPreview = { inputs, id: crypto.randomUUID() };
       note(`Найдено ${summary.count} файлов, ${humanSize(summary.bytes)}`, 'ok');
       // Откуда разница между «медиафайлов на диске» и «файлов к отправке» —
       // без этой строки цифры выглядят необъяснимо
@@ -230,13 +264,21 @@ async function startScan() {
     });
 }
 
-async function startSend() {
-  if (job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+async function startSend({ originals = false, preview } = {}) {
+  if (syncingPhotos || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+  if (originals) {
+    if (!preview || backupPreview?.id !== preview || backupPreview.inputs !== backupInputs()) {
+      throw new Error('Сначала проверьте папки. После изменения папок или чата проверку нужно повторить');
+    }
+    if (!config.chatId) throw new Error('Выберите чат для копии');
+    if (!botConfigured() && !mtprotoConfigured()) throw new Error('Подключите бота или войдите в Telegram');
+  }
   const unmirror = beginJob('send', 'Сканирую каталоги…');
   note(`Транспорт: бот ${config.botToken ? 'подключён' : 'не подключён'}, аккаунт ${mtprotoConfigured() ? 'подключён' : 'не подключён'}`);
 
   runSend({
     roots: config.scanPaths,
+    originals,
     hooks: {
       onScanned: ({ summary, dropped, unreadable }) => {
         job.summary = { ...summary, dropped: dropped.length, unreadable: unreadable?.length ?? 0 };
@@ -258,7 +300,8 @@ async function startSend() {
           note(`✗ ${index}/${total} ${name} (${size}): ${error}`, 'error');
         }
       },
-      onFinish: (r) => {
+      onFinish: ({ scanned, ...r }) => {
+        job.result = r;
         note(
           `Готово: отправлено ${r.sent} (${humanSize(r.bytesSent)}), дублей ${r.duplicates}, ошибок ${r.failed}` +
           `${r.stopped ? ' — остановлено вручную' : ''}`,
@@ -270,9 +313,12 @@ async function startSend() {
     .catch(failJob)
     .finally(async () => {
       unmirror();
-      job.mode = null;
-      job.finished = 'send';
-      await refreshSharedList('photos');
+      try {
+        await refreshSharedList('photos');
+      } finally {
+        job.mode = null;
+        job.finished = 'send';
+      }
     });
 }
 
@@ -604,7 +650,7 @@ async function buildState() {
     },
     version: appVersion(),
     checks: { bot: null, chat: null, account: null },
-    job: { ...job, running: Boolean(job.mode), send: sendState() },
+    job: jobStatus(),
     bot: botState(),
   };
 
@@ -935,6 +981,7 @@ const routes = {
   'GET /api/state': async () => buildState(),
 
   'POST /api/settings': async (body) => {
+    if (syncingPhotos || job.mode === 'send' || job.mode === 'restore') throw new Error('Дождитесь завершения операции, чтобы изменить настройки');
     const allowed = [
       'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_TOPIC_ID', 'TOPIC_MODE',
       'TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'SCAN_PATHS', 'SEND_AS_DOCUMENT',
@@ -955,6 +1002,7 @@ const routes = {
     // Токен и список владельцев мог измениться — бот подхватывает их сразу
     if (patch.TELEGRAM_BOT_TOKEN !== undefined || patch.TELEGRAM_ADMIN_IDS !== undefined) refreshBot();
     // Сменили чат диска — узнаём, как он называется
+    if (backupPreview && backupPreview.inputs !== backupInputs()) backupPreview = null;
     if (patch.DRIVE_CHAT_ID !== undefined) await rememberChat(config.driveChatId);
     if (patch.TELEGRAM_CHAT_ID !== undefined) await rememberChat(config.chatId);
     return buildState();
@@ -1019,16 +1067,18 @@ const routes = {
   },
 
   'POST /api/sync/publish': async (body) => {
-    const r = await publishSnapshot(String(body?.storage ?? 'drive'));
-    return { ...r, ...syncState(String(body?.storage ?? 'drive')) };
+    const id = String(body?.storage ?? 'drive');
+    const r = await (id === 'photos' ? syncPhotoIndex(() => publishSnapshot(id)) : publishSnapshot(id));
+    return { ...r, ...syncState(id) };
   },
 
   // Новый компьютер: базы нет, но всё лежит в чатах — подтягиваем оттуда
-  'POST /api/sync/restore': async () => ({ storages: await restoreFromChats() }),
+  'POST /api/sync/restore': async () => syncPhotoIndex(async () => ({ storages: await restoreFromChats() })),
 
   'POST /api/sync/pull': async (body) => {
     const id = String(body?.storage ?? 'drive');
-    const r = await pullSnapshot(id, body?.messageId);
+    const pull = () => pullSnapshot(id, body?.messageId);
+    const r = await (id === 'photos' ? syncPhotoIndex(pull) : pull());
     return { ...r, ...syncState(id) };
   },
 
@@ -1198,7 +1248,7 @@ const routes = {
   },
 
   'POST /api/profiles/switch': async (body) => {
-    if (job.mode || isRunning()) throw new Error('Сейчас идёт отправка — переключите профиль после неё');
+    if (syncingPhotos || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
 
     const name = body?.name ?? 'default';
     // Чужой профиль под замком не открываем, пока не подтвердят, что это свой
@@ -1232,6 +1282,7 @@ const routes = {
 
     unlockProfile(name);
     if (name !== config.profile) {
+      if (syncingPhotos || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
       stopBot();
       await cancelWebLogin();
       await disconnectAccount();
@@ -1412,6 +1463,7 @@ const routes = {
     return {
       path: config.dbPath,
       driver: sqliteDriver(),
+      restoreCount: countRestorablePhotos(config.chatId),
       fileSize,
       total: db.total,
       byStatus: db.byStatus,
@@ -1458,16 +1510,31 @@ const routes = {
 
   'POST /api/browse': async (body) => listDirectories(body?.path),
 
-  'POST /api/scan': async () => {
-    await startScan();
+  'POST /api/scan': async (body) => {
+    await startScan({ originals: body?.originals === true });
     return { started: true };
   },
-  'POST /api/send': async () => {
-    await startSend();
+  'POST /api/send': async (body) => {
+    await startSend({ originals: body?.originals === true, preview: body?.preview });
     return { started: true };
   },
   'POST /api/stop': async () => ({ stopped: requestStop() }),
-  'GET /api/job': async () => ({ ...job, running: Boolean(job.mode), send: sendState() }),
+  'GET /api/job': async () => jobStatus(),
+  'POST /api/archive/restore': async (body) => {
+    if (syncingPhotos || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+    const unmirror = beginJob('restore', 'Скачиваю файлы и сверяю SHA-256…', []);
+    restorePhotos(body?.destination, (result, name, problem) => {
+      job.result = { ...result };
+      if (problem) note(`${name} — ${problem}`, 'error');
+    }).then((result) => {
+      job.result = result;
+    }).catch(failJob).finally(() => {
+      unmirror();
+      job.mode = null;
+      job.finished = 'restore';
+    });
+    return { started: true };
+  },
 
   'POST /api/cleanup': async (body) => {
     const r = await cleanupStrayLiveVideos({ apply: Boolean(body?.apply) });

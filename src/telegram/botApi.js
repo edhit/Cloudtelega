@@ -1,4 +1,5 @@
-import { openAsBlob } from 'node:fs';
+import { createWriteStream, openAsBlob } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { config, BOT_UPLOAD_LIMIT } from '../config.js';
 import { log } from '../logger.js';
 import { botApiAdvice, describeError, explainError } from '../errors.js';
@@ -157,6 +158,15 @@ export async function getFilePath(fileId) {
 
 export function fileUrl(filePath) {
   return `${config.botApiRoot}/file/bot${config.botToken}/${filePath}`;
+}
+
+export async function downloadBotFile(fileId, destPath) {
+  const remotePath = await getFilePath(fileId);
+  if (!remotePath) throw new Error('Telegram не вернул путь к файлу');
+  const signal = AbortSignal.timeout(120_000);
+  const response = await fetch(fileUrl(remotePath), { signal, redirect: 'error' });
+  if (!response.ok || !response.body) throw new Error(`Telegram не отдал файл (HTTP ${response.status})`);
+  await pipeline(response.body, createWriteStream(destPath, { flags: 'wx', mode: 0o600 }), { signal });
 }
 
 export async function getChatMember(chatId, userId) {
