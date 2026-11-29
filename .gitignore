@@ -4,4 +4,5 @@ node_modules/
 data/
 profiles/
 tmp/
+downloads/
 .DS_Store

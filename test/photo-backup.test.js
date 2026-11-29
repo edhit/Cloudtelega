@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 
@@ -21,7 +22,9 @@ async function eventually(check) {
 }
 
 async function startApp(root, dbName, botUrl, paths = '') {
-  const child = spawn(process.execPath, ['src/index.js', 'setup', '--no-open', '--port=18871'], {
+  const entry = fileURLToPath(new URL('../src/index.js', import.meta.url));
+  const child = spawn(process.execPath, [entry, 'setup', '--no-open', '--port=18871'], {
+    cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env,
@@ -34,6 +37,8 @@ async function startApp(root, dbName, botUrl, paths = '') {
       TELEGRAM_BOT_TOKEN: '123:test-token',
       TELEGRAM_BOT_API_ROOT: botUrl,
       TELEGRAM_ADMIN_IDS: '',
+      BOT_POLL_ENABLED: 'false',
+      CLOUDTELEGA_PROFILE: 'default',
       TELEGRAM_API_ID: '',
       TELEGRAM_API_HASH: '',
       TELEGRAM_SESSION: '',

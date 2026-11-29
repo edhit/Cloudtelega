@@ -1,5 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { config } from './config.js';
 import { log, humanSize } from './logger.js';
 import { describeError } from './errors.js';
@@ -453,17 +454,41 @@ function greeting() {
 
 /* ── цикл long polling ───────────────────────────────────────────────────── */
 
-let stopped = false;
+
 // Кого и что бот видел с момента запуска: из этого мастер берёт список групп
 // и людей, не дёргая getUpdates второй раз (Telegram разрешает только один).
 const seen = { chats: new Map(), people: new Map() };
-const botStatus = { running: false, startedAt: 0, error: null, greeted: 0 };
+const botStatus = { running: false, startedAt: 0, connected: false, error: null, retryAt: null, greeted: 0 };
+let seenProfile;
+let discovery;
+let discoveryRequest;
 // Через него обрываем висящий запрос к Telegram, когда бота выключают
 let poll = null;
 // Номер запуска: старый цикл, догорая после перезапуска, не должен гасить новый
 let generation = 0;
 // Как часто смотреть, у кого вышел срок доступа к диску
 const GUEST_SWEEP_MS = 5 * 60 * 1000;
+const MIN_POLL_RETRY = 15_000;
+const MAX_POLL_RETRY = 5 * 60_000;
+const MIN_EMPTY_POLL_INTERVAL = 3000;
+
+export function discoverBotUpdates() {
+  if (botRunning() || !config.botToken) return Promise.resolve([]);
+  if (discoveryRequest) return Promise.resolve([]);
+  if (discovery?.token === config.botToken && Date.now() < discovery.until) return Promise.resolve([]);
+
+  const attempt = { token: config.botToken, until: Date.now() + MIN_POLL_RETRY };
+  const profile = config.profile;
+  discovery = attempt;
+  discoveryRequest = getUpdates(0, 0).then((updates) => {
+    return profile === config.profile && attempt.token === config.botToken ? updates : [];
+  }).catch((err) => {
+    attempt.until = Date.now() + Math.max(MIN_POLL_RETRY, (Number(err.retryAfter) || 0) * 1000);
+    log.warn(`Поиск чатов и пользователей Telegram отложен: ${describeError(err, { kind: 'bot' })}`);
+    return [];
+  }).finally(() => { discoveryRequest = null; });
+  return discoveryRequest;
+}
 
 export function botState() {
   return { ...botStatus, chats: seen.chats.size, people: seen.people.size };
@@ -475,12 +500,12 @@ export function botRunning() {
 
 /** Группы и каналы, где бот что-то видел за эту сессию. */
 export function seenChats() {
-  return [...seen.chats.values()];
+  return seenProfile === config.profile ? [...seen.chats.values()] : [];
 }
 
 /** Люди, писавшие боту в личку за эту сессию. */
 export function seenPeople() {
-  return [...seen.people.values()];
+  return seenProfile === config.profile ? [...seen.people.values()] : [];
 }
 
 /** Запоминает, откуда и от кого пришёл апдейт — для списков в мастере. */
@@ -530,10 +555,9 @@ function remember(update) {
  * getUpdates на бота).
  */
 export function stopBot() {
-  stopped = true;
   poll?.abort();
   poll = null;
-  botStatus.running = false;
+  Object.assign(botStatus, { running: false, connected: false, error: null, retryAt: null });
 }
 
 /**
@@ -546,52 +570,75 @@ export async function runBot({ greet = true } = {}) {
     log.warn('TELEGRAM_ADMIN_IDS пуст: бот будет отвечать только на /id, пока вы не добавите свой id в .env');
   }
 
-  stopped = false;
-  poll = new AbortController();
-  generation += 1;
-  const mine = generation;
-  botStatus.running = true;
-  botStatus.startedAt = Date.now();
-  botStatus.error = null;
-
-  await setMyCommands(COMMANDS).catch((err) => log.warn(`Не удалось объявить команды боту: ${describeError(err, { kind: 'bot' })}`));
-
-  // «Я на связи» — чтобы не гадать, работает бот или нет
-  if (greet) {
-    for (const id of config.adminIds) {
-      // Со звуком: это единственное сообщение, которое бот шлёт сам, и его ждут
-      await sendMessage(id, greeting(), { disable_notification: false })
-        .catch((err) => log.warn(`Не смог поздороваться с ${id}: ${describeError(err, { kind: 'bot' })}`));
-    }
-    botStatus.greeted = Date.now();
+  if (botStatus.running) return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  poll = controller;
+  const mine = ++generation;
+  const current = () => !signal.aborted && generation === mine;
+  if (seenProfile !== config.profile) {
+    seen.chats.clear();
+    seen.people.clear();
+    seenProfile = config.profile;
   }
-
-  let offset = Number.parseInt(getMeta('bot_update_offset') ?? '0', 10) || 0;
-  log.ok('Бот слушает команды. Ctrl+C — выход. Напишите ему /help');
-
-  // Просроченных гостей убираем сами: Telegram умеет только гасить ссылку,
-  // а выгонять того, кто уже вошёл, приходится нам.
-  const sweeper = setInterval(() => {
-    expireGuests().catch((err) => log.warn(`Проверка сроков доступа: ${describeError(err)}`));
-  }, GUEST_SWEEP_MS);
-  // Первый проход сразу: пока бот стоял, сроки могли выйти
-  expireGuests().catch(() => {});
+  Object.assign(botStatus, {
+    running: true, startedAt: Date.now(), connected: false, error: null, retryAt: null, greeted: 0,
+  });
+  let sweeper;
+  let initialized = false;
+  let failures = 0;
 
   try {
-    while (!stopped && generation === mine) {
+    await discoveryRequest;
+    if (!current()) return;
+    let offset = Number.parseInt(getMeta('bot_update_offset') ?? '0', 10) || 0;
+    log.info('Подключаю команды Telegram…');
+    while (current()) {
       let updates;
+      const started = Date.now();
       try {
-        updates = await getUpdates(offset, 30, { signal: poll?.signal });
-        if (generation !== mine) break; // нас перезапустили, пока мы ждали
-        botStatus.error = null;
+        updates = await getUpdates(offset, 30, { signal });
+        if (!current()) break;
+        Object.assign(botStatus, { connected: true, error: null, retryAt: null });
+        failures = 0;
       } catch (err) {
-        if (stopped || generation !== mine || err.name === 'AbortError') break;
-        botStatus.error = err.message;
-        log.warn(`Бот не смог получить команды: ${describeError(err, { kind: 'bot' })}`);
-        await new Promise((r) => setTimeout(r, 3000));
+        if (!current()) break;
+        const reason = describeError(err, { kind: 'bot' });
+        Object.assign(botStatus, { connected: false, error: reason });
+        if ([401, 403, 404, 409].includes(err.code)) {
+          log.warn(`Опрос Telegram остановлен: ${reason}`);
+          break;
+        }
+        failures += 1;
+        const backoff = Math.min(MAX_POLL_RETRY, MIN_POLL_RETRY * 2 ** Math.min(failures - 1, 10));
+        const retryAfter = (Number(err.retryAfter) || 0) * 1000;
+        const wait = Math.max(retryAfter, backoff) + Math.floor(Math.random() * 1500);
+        botStatus.retryAt = Date.now() + wait;
+        log.warn(`Связь с Telegram потеряна. Следующая попытка через ${Math.ceil(wait / 1000)} с: ${reason}`);
+        await delay(wait, undefined, { signal }).catch((err) => {
+          if (!signal.aborted) throw err;
+        });
         continue;
       }
 
+      if (!initialized) {
+        initialized = true;
+        log.ok('Бот слушает команды. Напишите ему /help');
+        await setMyCommands(COMMANDS, AbortSignal.any([signal, AbortSignal.timeout(10_000)])).catch(() => {});
+        if (greet && current()) {
+          for (const id of config.adminIds) {
+            if (!current()) break;
+            await sendMessage(id, greeting(), { disable_notification: false }).catch(() => {});
+          }
+          if (current()) botStatus.greeted = Date.now();
+        }
+        if (!current()) break;
+        const sweep = () => {
+          if (current() && botStatus.connected) expireGuests().catch((err) => log.warn(`Проверка сроков доступа: ${describeError(err)}`));
+        };
+        sweeper = setInterval(sweep, GUEST_SWEEP_MS);
+        sweep();
+      }
       // Файлы, выложенные в чат диска прямо из Telegram, забираем в базу:
       // иначе список в окне и содержимое чата расходятся
       try {
@@ -602,6 +649,7 @@ export async function runBot({ greet = true } = {}) {
       }
 
       for (const update of updates) {
+        if (!current()) break;
         offset = update.update_id + 1;
         setMeta('bot_update_offset', offset);
         remember(update);
@@ -627,10 +675,19 @@ export async function runBot({ greet = true } = {}) {
           await sendMessage(msg.chat.id, `Ошибка: ${err.message}`).catch(() => {});
         }
       }
+
+      const remaining = MIN_EMPTY_POLL_INTERVAL - (Date.now() - started);
+      if (current() && !updates.length && remaining > 0) {
+        await delay(remaining, undefined, { signal }).catch((err) => {
+          if (!signal.aborted) throw err;
+        });
+      }
     }
   } finally {
     clearInterval(sweeper);
-    // Гасим только если нас не сменил новый запуск
-    if (generation === mine) botStatus.running = false;
+    if (generation === mine) {
+      poll = null;
+      Object.assign(botStatus, { running: false, connected: false, retryAt: null });
+    }
   }
 }
