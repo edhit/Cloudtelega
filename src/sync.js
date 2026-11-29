@@ -43,6 +43,14 @@ const BUCKETS = {
 const publicationKey = (target, time = false) =>
   `sync_published_${time ? 'at_' : ''}${target.bucket}${target.bucket === 'photos' ? ':' + target.chat() : ''}`;
 
+export function markPhotoCatalogPending() {
+  if (config.chatId) setMeta(`photos_pending:${config.chatId}`, '1');
+}
+
+export function photoCatalogPending() {
+  return Boolean(config.chatId && getMeta(`photos_pending:${config.chatId}`) === '1');
+}
+
 export function syncTargets() {
   return Object.entries(BUCKETS)
     .filter(([, t]) => t.chat())
@@ -92,14 +100,14 @@ export async function writeSnapshot(id, dir = config.tmpDir || '.') {
  * Выкладывает список в чат хранилища. Возвращает номер сообщения —
  * по нему список потом и забирают.
  */
-export async function publishSnapshot(id) {
+export async function publishSnapshot(id, { previousMessageId } = {}) {
   const target = targetOf(id);
   if (!botConfigured()) throw new Error('Не настроен бот — отправлять список некому');
 
   const chatId = target.chat();
   const key = publicationKey(target);
   const timeKey = publicationKey(target, true);
-  const previous = Number(getMeta(key) ?? 0) || null;
+  const previous = previousMessageId ?? (Number(getMeta(key) ?? 0) || null);
   await fs.mkdir(config.tmpDir, { recursive: true });
   const dir = await fs.mkdtemp(path.join(config.tmpDir, 'cloudtelega-publish-'));
 
@@ -137,6 +145,7 @@ export async function publishSnapshot(id) {
 
     setMeta(key, String(result.messageId));
     setMeta(timeKey, String(Date.now()));
+    if (id === 'photos' && pinned) setMeta(`photos_pending:${chatId}`, '0');
     log.ok(`Список «${target.title}» обновлён в чате: ${rows} ${rows === 1 ? 'запись' : 'записей'} (${humanSize(stat.size)})`);
     return { messageId: result.messageId, rows, title: target.title, pinned };
   } finally {
@@ -184,6 +193,25 @@ export async function restoreFromChats() {
   return done;
 }
 
+export async function readPhotoCatalogForUpload(knownCatalog) {
+  if (!botConfigured()) throw new Error('Подключите бота Telegram для медиатеки');
+  if (!config.chatId) throw new Error('Выберите приватный чат для медиатеки');
+
+  const chat = await getChat(config.chatId, { retries: 0, retryFlood: false, signal: AbortSignal.timeout(10_000) });
+  if (!['group', 'supergroup', 'channel'].includes(chat.type)
+      || chat.username || chat.active_usernames?.length) {
+    throw new Error('Выберите приватную группу или канал Telegram без публичного имени');
+  }
+
+  const pinned = chat.pinned_message;
+  if (pinned?.document?.file_name !== SNAPSHOT_FILE('photos')) {
+    return { messageId: null, total: 0 };
+  }
+  if (knownCatalog?.messageId === pinned.message_id) return knownCatalog;
+  const { total } = await pullSnapshot('photos', undefined, { pinnedMessage: pinned });
+  return { messageId: pinned.message_id, total };
+}
+
 /** Что известно про выложенный список — для панели. */
 export function syncState(id) {
   const target = BUCKETS[id];
@@ -205,11 +233,13 @@ export function syncState(id) {
  * @param {string} id хранилище
  * @param {number} messageId сообщение со списком; по умолчанию — последнее своё
  */
-export async function pullSnapshot(id, messageId) {
+export async function pullSnapshot(id, messageId, { pinnedMessage } = {}) {
   const target = targetOf(id);
   // Номер могли передать, могли помнить, а на новом компьютере не будет
   // ни того, ни другого — тогда спрашиваем у чата, что в нём закреплено
-  const pinned = !messageId && botConfigured() ? (await getChat(target.chat()).catch(() => null))?.pinned_message : null;
+  const pinned = pinnedMessage ?? (
+    !messageId && botConfigured() ? (await getChat(target.chat()).catch(() => null))?.pinned_message : null
+  );
   const document = pinned?.document?.file_name === SNAPSHOT_FILE(target.bucket) ? pinned.document : null;
   const msgId = Number(messageId)
     || (document ? pinned.message_id : null)

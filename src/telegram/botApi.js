@@ -6,8 +6,8 @@ import { botApiAdvice, describeError, explainError } from '../errors.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function api(method) {
-  return `${config.botApiRoot}/bot${config.botToken}/${method}`;
+function api(method, token) {
+  return `${config.botApiRoot}/bot${token}/${method}`;
 }
 
 /** Куда именно стучимся — без токена, его в лог писать нельзя. */
@@ -15,7 +15,7 @@ function endpointOf(method) {
   return `${config.botApiRoot}/bot***/${method}`;
 }
 
-async function call(method, payload, { retries = 3, signal, retryFlood = true } = {}) {
+async function call(method, payload, { retries = 3, signal, retryFlood = true, token = config.botToken } = {}) {
   let attempt = 0;
   for (;;) {
     attempt += 1;
@@ -24,7 +24,7 @@ async function call(method, payload, { retries = 3, signal, retryFlood = true } 
 
     try {
       const isForm = payload instanceof FormData;
-      res = await fetch(api(method), {
+      res = await fetch(api(method, token), {
         method: 'POST',
         body: isForm ? payload : JSON.stringify(payload),
         headers: isForm ? undefined : { 'content-type': 'application/json' },
@@ -145,8 +145,8 @@ export function botConfigured() {
   return Boolean(config.botToken);
 }
 
-export async function getMe() {
-  return call('getMe', {});
+export async function getMe(token) {
+  return call('getMe', {}, token ? { token, retries: 0, retryFlood: false, signal: AbortSignal.timeout(10_000) } : {});
 }
 
 /** Права бота в чате: без права публиковать сообщения ничего не выйдет. */
@@ -173,8 +173,8 @@ export async function getChatMember(chatId, userId) {
   return call('getChatMember', { chat_id: chatId, user_id: userId });
 }
 
-export async function getChat(chatId = config.chatId) {
-  return call('getChat', { chat_id: chatId });
+export async function getChat(chatId = config.chatId, options) {
+  return call('getChat', { chat_id: chatId }, options);
 }
 
 /**

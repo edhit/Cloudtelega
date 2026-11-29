@@ -247,86 +247,6 @@ function lockGlyph(locked) {
   return el;
 }
 
-/* ── меню по правой кнопке ───────────────────────────────────────────────── */
-
-const CTX_ART = {
-  download: '<path d="M11 3.6v10.8"/><path d="m6.8 10.2 4.2 4.2 4.2-4.2"/><path d="M4.4 16.4v1.2a1.6 1.6 0 0 0 1.6 1.6h10a1.6 1.6 0 0 0 1.6-1.6v-1.2"/>',
-  note: '<path d="M4.6 17.4h3.2l8-8a2.1 2.1 0 0 0-3-3l-8 8v3Z"/><path d="M13.4 5.6l3 3"/>',
-  move: '<path d="M3.4 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2V7.4Z"/><path d="M8.6 12.4h5"/><path d="m11.6 10.4 2 2-2 2"/>',
-  open: '<path d="M9.4 4.6H5.6a1.6 1.6 0 0 0-1.6 1.6v10a1.6 1.6 0 0 0 1.6 1.6h10a1.6 1.6 0 0 0 1.6-1.6v-3.8"/><path d="M13 4h5v5"/><path d="m10.2 11.8 7.4-7.4"/>',
-  folder: '<path d="M3.4 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2V7.4Z"/>',
-  share: '<path d="M11 14.4V3.8"/><path d="m7.2 7.2 3.8-3.4 3.8 3.4"/><path d="M4.4 12.4v4a1.8 1.8 0 0 0 1.8 1.8h9.6a1.8 1.8 0 0 0 1.8-1.8v-4"/>',
-  rename: '<path d="M4.6 17.4h3.2l8-8a2.1 2.1 0 0 0-3-3l-8 8v3Z"/><path d="M13.4 5.6l3 3"/><path d="M4.6 19.6h12.8"/>',
-  sort: '<path d="M6.4 4.6v12.8"/><path d="m3.6 7.4 2.8-2.8 2.8 2.8"/><path d="M12.2 6.4h6.2"/><path d="M12.2 11h4.4"/><path d="M12.2 15.6h2.6"/>',
-  trash: '<path d="M4.6 6.4h12.8"/><path d="M8.6 6.4V4.8h4.8v1.6"/><path d="m6.2 6.4.8 10.2a1.6 1.6 0 0 0 1.6 1.4h4.8a1.6 1.6 0 0 0 1.6-1.4l.8-10.2"/>',
-};
-
-let ctxClose = null;
-
-/**
- * Показывает меню у курсора. Пункт — { label, art, danger, run }.
- * Разделитель — строка 'sep'.
- */
-function openContextMenu(event, { title, items }) {
-  event.preventDefault();
-  closeContextMenu();
-
-  const menu = $('#ctxMenu');
-  menu.innerHTML = '';
-  menu.hidden = false;
-
-  if (title) {
-    const head = document.createElement('span');
-    head.className = 'ctx-title';
-    head.textContent = title;
-    menu.append(head);
-  }
-
-  for (const item of items) {
-    if (item === 'sep') {
-      menu.append(document.createElement('hr'));
-      continue;
-    }
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('role', 'menuitem');
-    if (item.danger) btn.classList.add('danger');
-    btn.innerHTML = `<svg viewBox="0 0 22 22" aria-hidden="true">${item.art ?? ''}</svg>`;
-    btn.append(item.label);
-    btn.addEventListener('click', () => {
-      closeContextMenu();
-      guard(null, item.run);
-    });
-    menu.append(btn);
-  }
-
-  // Ставим у курсора, но не даём вылезти за край окна
-  const { innerWidth: w, innerHeight: h } = window;
-  const box = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(event.clientX, w - box.width - 8)}px`;
-  menu.style.top = `${Math.min(event.clientY, h - box.height - 8)}px`;
-
-  const away = (e) => { if (!menu.contains(e.target)) closeContextMenu(); };
-  const key = (e) => { if (e.key === 'Escape') closeContextMenu(); };
-  setTimeout(() => {
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', key);
-    window.addEventListener('scroll', closeContextMenu, true);
-  }, 0);
-
-  ctxClose = () => {
-    document.removeEventListener('mousedown', away);
-    document.removeEventListener('keydown', key);
-    window.removeEventListener('scroll', closeContextMenu, true);
-    menu.hidden = true;
-    ctxClose = null;
-  };
-}
-
-function closeContextMenu() {
-  ctxClose?.();
-}
-
 let toastTimer = null;
 function toast(text, isError = false) {
   const el = $('#toast');
@@ -393,18 +313,12 @@ const humanSize = (bytes) => {
 
 // Что подгрузить, открывая страницу
 const PANE_LOAD = {
-  archive: () => loadArchive(),
-  restore: () => loadArchive(),
-  sharing: () => renderSharingChoices(),
-  home: () => loadHome(),
-  drive: () => loadDrive(),
-  access: () => loadAccess(),
-  sync: () => loadSync(),
+  archive: () => guard(null, loadArchive),
+  restore: () => guard(null, loadRestoreCount),
   profile: () => loadProfile(),
   folders: () => loadDevices(),
   finish: () => renderJob(lastJob ?? {}),
   chat: () => updateCreateAvailability(),
-  prefs: () => renderPreview(),
 };
 
 let setupReturn = null;
@@ -422,7 +336,7 @@ function stepLinks(panes) {
   if (row.hidden) return;
 
   const next = returnTarget ?? 'finish';
-  $('#stepNextBtn').textContent = returnTarget ? 'Назад к задаче' : 'Перейти к созданию копии';
+  $('#stepNextBtn').textContent = returnTarget ? 'Назад к задаче' : 'Перейти к загрузке фото';
   $('#stepNextBtn').onclick = () => show(next);
 }
 
@@ -432,12 +346,10 @@ function show(pane) {
   if (['bot', 'account', 'profile'].includes(pane)) $('#sideSettings').open = true;
   // Пункт меню может указывать на раздел, а не на страницу: у раздела своей
   // страницы нет, открываем его первую вкладку
-  const section = SECTIONS.find((sec) => sec.id === pane && !document.getElementById(`pane-${pane}`));
-  if (section) return show(section.tabs[0].panes[0]);
 
   // Вкладка может показывать несколько страниц подряд: «выбрать папки»
   // и «отправить» — один разговор, разрывать его вкладкой незачем
-  const panes = tabOf(pane)?.panes ?? [pane];
+  const panes = ['folders', 'finish'].includes(pane) ? ['folders', 'finish'] : [pane];
   $$('.pane').forEach((p) => {
     const id = p.id.replace('pane-', '');
     const on = panes.includes(id);
@@ -448,18 +360,15 @@ function show(pane) {
     p.classList.toggle('stacked-first', on && panes.length > 1 && id === panes[0]);
   });
   stepLinks(panes);
-  renderStorageHead(pane);
-
-  // В боковом меню подсвечивается хранилище, а не отдельная вкладка внутри него
-  const navPane = PANE_OWNER.get(pane) ?? (SHARED_PANES.has(pane) ? openStorage : pane);
-  $$('#nav button, #navExtra button, #navApps button, #navHome button').forEach((b) =>
-    b.setAttribute('aria-current', String(b.dataset.pane === navPane)));
+  for (const button of $$('nav [data-go], #navExtra [data-pane]')) {
+    button.setAttribute('aria-current', String(panes.includes(button.dataset.go ?? button.dataset.pane)));
+  }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 
   for (const id of panes) PANE_LOAD[id]?.();
 }
 
-$$('#nav button[data-pane], #navExtra button[data-pane]').forEach((b) =>
+$$('#navExtra button[data-pane]').forEach((b) =>
   b.addEventListener('click', () => show(b.dataset.pane)));
 $$('[data-go]').forEach((b) => b.addEventListener('click', (event) => {
   event.preventDefault();
@@ -478,237 +387,8 @@ function plural(n, one, few, many) {
   return many;
 }
 
-/* ── приложения сервиса ──────────────────────────────────────────────────── */
-
-/**
- * Реестр приложений. Добавить новый раздел — добавить сюда запись:
- * из неё строятся и плитки на главной, и пункты бокового меню.
- * ready() решает, настроено ли приложение, stat() — что написать на плитке.
- */
-const APPS = [
-  {
-    id: 'drive',
-    title: 'Диск',
-    tint: '#007aff',
-    icon: '<path d="M6.6 17.4a3.9 3.9 0 0 1-.4-7.8 4.9 4.9 0 0 1 9.4-1.2 3.5 3.5 0 0 1 .3 7H6.6Z"/><path d="M11 14.4V9.6"/><path d="m8.9 11.5 2.1-2 2.1 2"/>',
-    // Чат хранилища: диску можно отвести свой, иначе он делит чат со снимками
-    chat: () => state?.settings.driveChatId || state?.settings.chatId,
-    tabs: [
-      { panes: ['drive'], label: 'Файлы' },
-      { panes: ['access'], label: 'Поделиться' },
-      { panes: ['drive-prefs', 'sync'], label: 'Настройки' },
-    ],
-  },
-  {
-    id: 'archive',
-    title: 'Фотоархив',
-    tint: '#34c759',
-    icon: '<rect x="3" y="5.6" width="16" height="11.4" rx="2.4"/><circle cx="11" cy="11.3" r="3"/><path d="M7.4 5.6l1-1.8h5.2l1 1.8"/>',
-    chat: () => state?.settings.chatId,
-    /*
-     * Вкладок было семь, и три из них — настройки вперемешку с содержимым.
-     * Теперь четыре, по одному вопросу на каждую: что внутри, как положить,
-     * кого пускаю, как это устроено. Страницы при этом прежние — вкладка
-     * просто показывает их подряд, потому что «выбрать папки» и «отправить» —
-     * это один разговор, а не два.
-     */
-    tabs: [
-      { panes: ['archive'], label: 'Снимки' },
-      { panes: ['restore'], label: 'Восстановить' },
-      { panes: ['folders', 'finish'], label: 'Создать копию' },
-      { panes: ['access'], label: 'Поделиться' },
-      { panes: ['chat', 'prefs', 'sync'], label: 'Настройки' },
-    ],
-  },
-];
-
-/* ── хранилища и их вкладки ──────────────────────────────────────────────── */
-
-// Какая панель какому хранилищу принадлежит. Панель доступа общая: она
-// показывает то хранилище, которое сейчас открыто.
-const SECTIONS = APPS;
-
-const SHARED_PANES = new Set(['access', 'sync']);
-
-// Какому разделу принадлежит страница. Общие — «Доступ» и «Общий список» —
-// не принадлежат никому: их показывает то хранилище, что открыто сейчас
-const PANE_OWNER = new Map();
-for (const app of SECTIONS) {
-  for (const tab of app.tabs) {
-    for (const pane of tab.panes) {
-      if (!SHARED_PANES.has(pane)) PANE_OWNER.set(pane, app.id);
-    }
-  }
-}
-
-let openStorage = 'drive';
-
-const storageById = (id) => SECTIONS.find((a) => a.id === id);
-
-/**
- * Вкладка, которая показывает эту страницу.
- *
- * Одной карты «страница → вкладка» тут мало, и это стоило неприятного бага:
- * «Доступ» и «Общий список» есть у обоих хранилищ, карта хранила ту вкладку,
- * что записана последней, и диск по «Настройкам» открывал настройки
- * фотоархива — «куда складывать снимки» под заголовком «Диск». Поэтому
- * спрашиваем всегда у конкретного хранилища, начиная с открытого.
- */
-function tabOf(pane, appId = openStorage) {
-  const own = storageById(appId)?.tabs.find((t) => t.panes.includes(pane));
-  if (own) return own;
-  // Страница не из этого хранилища — значит, идём к тому, чья она
-  for (const app of SECTIONS) {
-    const tab = app.tabs.find((t) => t.panes.includes(pane));
-    if (tab) return tab;
-  }
-  return null;
-}
-
-/** Чат открытого сейчас хранилища — по нему спрашиваем и раздаём доступ. */
-function activeStorageChat() {
-  return storageById(openStorage)?.chat() ?? null;
-}
-
-/** Шапка хранилища: значок, название, чат и вкладки. */
-function renderStorageHead(pane) {
-  const owner = PANE_OWNER.get(pane) ?? (SHARED_PANES.has(pane) ? openStorage : null);
-  const head = $('#storageHead');
-  if (!owner) {
-    head.hidden = true;
-    // Полосу чистим, а не просто прячем: иначе на «Боте» в ней продолжают
-    // висеть вкладки фотоархива — невидимые, но живые
-    $('#storageTabs').innerHTML = '';
-    return;
-  }
-
-  // Вкладки доступа и общего списка показываем только у хранилищ:
-  // у настройки своего чата нет, и пускать в неё некого
-  if (SHARED_PANES.has(pane) && !storageById(openStorage)?.chat) return;
-
-  openStorage = owner;
-  const app = storageById(owner);
-  head.hidden = false;
-
-  $('#storageIcon').style.setProperty('--tint', app.tint);
-  $('#storageIcon').innerHTML = `<svg viewBox="0 0 22 22" aria-hidden="true">${app.icon}</svg>`;
-  $('#storageName').textContent = app.title;
-
-  const tabs = $('#storageTabs');
-  tabs.innerHTML = '';
-  const here = tabOf(pane, owner);
-  for (const tab of app.tabs) {
-    const btn = document.createElement('button');
-    btn.textContent = tab.label;
-    btn.setAttribute('aria-current', String(tab === here));
-    btn.addEventListener('click', () => show(tab.panes[0]));
-    tabs.append(btn);
-  }
-
-  // У настройки чата нет — прятать нечего, но и показывать тоже
-  $('#storageChat').hidden = !app.chat;
-  if (app.chat) renderStorageChat(app);
-}
-
-/** Чат хранилища — названием и аватаром: числовой id людям ничего не говорит. */
-function renderStorageChat(app) {
-  const chatId = app.chat();
-  const name = $('#storageChatName');
-  const avatar = $('#storageChatAvatar');
-  const chip = $('#storageChat');
-
-  avatar.querySelector('img')?.remove();
-  if (!chatId) {
-    name.textContent = 'Выбрать чат в Telegram';
-    avatar.textContent = '?';
-    avatar.style.setProperty('--h', 210);
-    chip.title = 'Хранилище ещё не привязано к чату';
-    return;
-  }
-
-  // Названия чатов сервер держит наготове, поэтому шапка не ждёт сети
-  const known = state?.settings.chats?.[String(chatId)]
-    ?? (app.id === 'drive' ? driveChatInfo : null);
-  const title = known?.title || 'Чат в Telegram';
-  name.textContent = title;
-
-  // Один чат на двоих — законно, но человек должен знать: тот, кого пустили
-  // на диск, увидит там и снимки. Молчать об этом нельзя
-  const shared = state?.settings.driveChatId
-    && String(state.settings.driveChatId) === String(state.settings.chatId);
-  chip.classList.toggle('shared', Boolean(shared));
-  chip.title = shared
-    ? 'Диск и снимки лежат в одном чате: кого пустите на диск, тот увидит и снимки'
-    : 'Здесь это хранилище лежит в Telegram';
-  avatar.style.setProperty('--h', hueOf(String(chatId)));
-  avatar.textContent = title.slice(0, 1);
-  if (known?.photo) {
-    const img = document.createElement('img');
-    img.src = `/api/chat-photo?file=${encodeURIComponent(known.photo)}`;
-    img.alt = '';
-    avatar.append(img);
-  }
-}
-
-const HOME_ITEM = {
-  id: 'home',
-  title: 'Главная',
-  icon: '<path d="M4 9.6 11 4l7 5.6v7.2a1.6 1.6 0 0 1-1.6 1.6H5.6A1.6 1.6 0 0 1 4 16.8V9.6Z"/><path d="M9 18.4v-5.2h4v5.2"/>',
-};
-
-function renderAppNav() {
-  // «Главная» — не хранилище, поэтому живёт над разделом, а не внутри него
-  renderNavList($('#navHome'), [HOME_ITEM]);
-  renderNavList($('#navApps'), APPS);
-}
-
-function renderNavList(list, items) {
-  list.innerHTML = '';
-  for (const app of items) {
-    const li = document.createElement('li');
-    const btn = document.createElement('button');
-    btn.dataset.pane = app.id;
-    btn.setAttribute('aria-label', app.title);
-    btn.innerHTML = `<svg class="nav-icon" viewBox="0 0 22 22" aria-hidden="true">${app.icon}</svg>`;
-    const label = document.createElement('span');
-    label.className = 'nav-label';
-    label.textContent = app.title;
-    btn.append(label);
-    btn.addEventListener('click', () => show(app.id));
-    li.append(btn);
-    list.append(li);
-  }
-}
-
-/* ── главный экран ───────────────────────────────────────────────────────── */
-
-function loadHome() {
-  const label = profileData?.displayName || (state?.profile === 'default' ? 'Основной' : state?.profile);
-  avatarStyle($('#homeAvatar'), {
-    name: state?.profile ?? 'default',
-    hasAvatar: state?.profiles?.find((p) => p.active)?.hasAvatar ?? false,
-    letter: label,
-  });
-}
-
 function renderVersion() {
   $('#appVersion').textContent = state?.version ? `Версия ${state.version}` : '';
-}
-
-function renderSharingChoices() {
-  for (const [element, storage] of [['#shareDriveChat', 'drive'], ['#sharePhotoChat', 'archive']]) {
-    const chat = storageById(storage).chat();
-    $(element).textContent = chat
-      ? state?.settings.chats?.[String(chat)]?.title || 'Чат подключён'
-      : 'Сначала подключите чат';
-  }
-}
-
-for (const [element, storage] of [['#shareDrive', 'drive'], ['#sharePhotos', 'archive']]) {
-  $(element).addEventListener('click', () => {
-    openStorage = storage;
-    show('access');
-  });
 }
 
 /* ── чипы: показываем имена, а не технические идентификаторы ─────────────── */
@@ -946,12 +626,11 @@ async function switchProfile(name, label) {
   }
 
   state = result;
-  captionSamples = null;
   archiveOffset = 0;
   profileData = null;
   await refresh();
   toast(`Профиль: ${label ?? name}`);
-  show('home');
+  show('archive');
 }
 
 function renderProfiles() {
@@ -1044,6 +723,9 @@ async function refresh() {
   state = await api('/api/state');
   if (previous?.profile !== state.profile || previous?.settings.chatId !== state.settings.chatId) {
     restoreArchiveCount = null;
+    $('#archiveSearch').value = '';
+    $('#archiveRows').replaceChildren();
+    $('#libraryPending').hidden = true;
     $('#restoreStatus').hidden = true;
     $('#backupIndexResult').textContent = '';
   }
@@ -1062,10 +744,6 @@ async function refresh() {
   }));
   renderAdminChips();
 
-  $$('#segSend input').forEach((i) => { i.checked = i.value === (s.sendAsDocument ? 'doc' : 'feed'); });
-  $$('#segLive input').forEach((i) => { i.checked = i.value === s.livePhotoVideos; });
-  $$('#segCaption input').forEach((i) => { i.checked = i.value === s.captionStyle; });
-  $('#keepHeic').checked = s.keepHeicOriginal;
 
   applyStyle(state.style);
   // Версию рисуем здесь, а не на главной: на свежей установке человек
@@ -1140,22 +818,18 @@ $('#botToggle').addEventListener('click', (e) => guard(e.target, async () => {
 
 /* ── бот ─────────────────────────────────────────────────────────────────── */
 
-$('#saveBot').addEventListener('click', (e) => guard(e.target, async () => {
+$('#saveBot').addEventListener('click', (e) => guard(e.currentTarget, async () => {
   const token = extract($('#botToken').value, 'token');
   if (!token && !state?.settings.botTokenSet) throw new Error('Вставьте токен от @BotFather');
-  if (token) await api('/api/settings', { TELEGRAM_BOT_TOKEN: token });
-
-  const checks = await api('/api/checks', { scope: 'bot' });
-  if (checks.bot?.ok) {
-    pill($('#botStatus'), 'ok', `@${checks.bot.username}`);
-    toast(`Бот @${checks.bot.username} на связи`);
+  try {
+    const bot = await api('/api/bot/connect', { token });
     $('#botToken').value = '';
     await refresh();
+    pill($('#botStatus'), 'ok', `@${bot.username}`);
     if (setupReturn?.pane === 'bot') show(setupReturn.target);
-  } else {
-    const wrongToken = [401, 404].includes(checks.bot?.code);
-    pill($('#botStatus'), 'err', wrongToken ? 'Токен не принят' : 'Связь не проверена');
-    throw new Error(checks.bot?.problem ?? 'Telegram не принял этот токен — скопируйте его целиком');
+  } catch (err) {
+    pill($('#botStatus'), 'err', 'Подключение не подтверждено');
+    throw err;
   }
 }));
 
@@ -1208,7 +882,6 @@ $('#detectChat').addEventListener('click', (e) => guard(e.target, async () => {
     title: 'Где хранить снимки',
     text: 'Фотоархив личный: сюда уедут снимки с телефона и дисков. Чат, занятый диском, не предлагаю — '
       + 'кроме того, в котором ваши снимки лежат уже сейчас.',
-    busyChatId: state?.settings.driveChatId,
     currentChatId: state?.settings.chatId,
     createLabel: 'Создать новую группу',
     createSub: 'Приватная, с темами — программа сделает всё сама',
@@ -1699,31 +1372,6 @@ async function savePaths() {
   pill($('#pathStatus'), paths.length ? 'ok' : '', paths.length ? `сохранено, папок: ${paths.length}` : 'папки не выбраны');
 }
 
-/* ── шаг 4: как отправлять ───────────────────────────────────────────────── */
-
-/** Настройки применяются сразу, как в системных настройках. */
-async function savePrefs() {
-  pill($('#prefsStatus'), '', 'сохраняю…');
-  await api('/api/settings', {
-    SEND_AS_DOCUMENT: String($('#segSend input:checked').value === 'doc'),
-    KEEP_HEIC_ORIGINAL: String($('#keepHeic').checked),
-    LIVE_PHOTO_VIDEOS: $('#segLive input:checked').value,
-    CAPTION_STYLE: $('#segCaption input:checked').value,
-  });
-  pill($('#prefsStatus'), 'ok', 'сохранено');
-  renderPreview();
-}
-
-let prefsTimer = null;
-function schedulePrefsSave() {
-  clearTimeout(prefsTimer);
-  prefsTimer = setTimeout(() => guard(null, savePrefs), 350);
-}
-
-$$('#segSend input, #segLive input, #segCaption input, #keepHeic').forEach((el) =>
-  el.addEventListener('change', schedulePrefsSave));
-
-
 let admins = [];
 
 function renderAdminChips() {
@@ -1739,7 +1387,7 @@ function renderAdminChips() {
 
 async function saveAdmins() {
   await api('/api/settings', { TELEGRAM_ADMIN_IDS: admins.map((a) => a.id).join(',') });
-  pill($('#prefsStatus'), 'ok', 'сохранено');
+  await refresh();
 }
 
 $('#detectOwner').addEventListener('click', (e) => guard(e.target, async () => {
@@ -1780,37 +1428,6 @@ $('#detectOwner').addEventListener('click', (e) => guard(e.target, async () => {
   await saveAdmins();
   toast(`${picked.name} теперь может командовать ботом`);
 }));
-
-/* ── превью подписи ──────────────────────────────────────────────────────── */
-
-let captionSamples = null;
-
-async function renderPreview() {
-  try {
-    captionSamples ??= await api('/api/caption-preview');
-  } catch {
-    return;
-  }
-  const style = $('#segCaption input:checked')?.value ?? 'pretty';
-  const kind = $('#segPreviewKind input:checked')?.value ?? 'photo';
-  const sample = captionSamples[style]?.[kind];
-  if (!sample) return;
-
-  const box = $('#captionPreview');
-  // Текст сгенерирован программой из образца, посторонних данных в нём нет
-  if (sample.parseMode === 'HTML') box.innerHTML = sample.text;
-  else box.textContent = sample.text;
-
-  // Значок в пузыре — тот же язык контурных иконок, что и на диске
-  const BUBBLE_ART = {
-    video: '<circle cx="12" cy="12" r="7.4"/><path d="M10.2 8.8v6.4l5-3.2z"/>',
-    live: '<circle cx="12" cy="12" r="3.4"/><path d="M12 7.4a4.6 4.6 0 0 1 0 9.2" stroke-dasharray="1.8 2.6"/><path d="M12 4.2a7.8 7.8 0 0 1 0 15.6" stroke-dasharray="1.8 3.4"/>',
-    photo: '<path d="M4.6 17.6 9.4 12a2 2 0 0 1 3 0l2.2 2.6"/><path d="m13.4 14.2 1.6-1.8a2 2 0 0 1 3 0l2.4 2.8"/><circle cx="8.4" cy="8.2" r="1.7"/>',
-  };
-  $('#bubblePhoto').innerHTML = `<svg viewBox="0 0 24 24">${BUBBLE_ART[kind] ?? BUBBLE_ART.photo}</svg>`;
-}
-
-$$('#segCaption input, #segPreviewKind input').forEach((i) => i.addEventListener('change', renderPreview));
 
 /* ── профиль: оформление, аккаунт, защита ────────────────────────────────── */
 
@@ -2252,24 +1869,6 @@ $('#deleteProfile').addEventListener('click', (e) => guard(e.target, async () =>
   await deleteProfileFlow(target, label);
 }));
 
-/* ── диск: настоящий файловый менеджер ───────────────────────────────────── */
-
-// Где мы сейчас: '' — корень, иначе имя папки
-// rows — то, что сейчас на экране, включая догруженные страницы: по нему
-// работает выделение (Shift отмечает диапазон именно видимого)
-const drive = { folder: '', query: '', offset: 0, total: 0, data: null, rows: [], sort: 'date', dir: 'desc' };
-
-// Порядок в списке. Название говорит, что получится, а не как это устроено:
-// «сначала новые» понятнее, чем «по дате, по убыванию»
-const SORTS = [
-  { sort: 'date', dir: 'desc', label: 'Сначала новые' },
-  { sort: 'date', dir: 'asc', label: 'Сначала старые' },
-  { sort: 'name', dir: 'asc', label: 'По имени, А–Я' },
-  { sort: 'name', dir: 'desc', label: 'По имени, Я–А' },
-  { sort: 'size', dir: 'desc', label: 'Сначала крупные' },
-  { sort: 'size', dir: 'asc', label: 'Сначала мелкие' },
-];
-
 /**
  * Значки типов файлов — рисованные, а не эмодзи: эмодзи в каждой системе свои
  * и рядом друг с другом смотрятся вразнобой.
@@ -2361,1214 +1960,6 @@ function fileGlyph(name, { folder = false, kind = null } = {}) {
   return el;
 }
 
-async function loadDrive({ append = false } = {}) {
-  if (!append) drive.offset = 0;
-
-  const data = await api('/api/drive/search', {
-    query: drive.query,
-    folder: drive.query ? null : drive.folder,
-    offset: drive.offset,
-    sort: drive.sort,
-    dir: drive.dir,
-  });
-  drive.data = data;
-  drive.total = data.total;
-  drive.rows = append ? [...drive.rows, ...data.rows] : [...data.rows];
-
-  const settings = state?.settings ?? {};
-  const driveReady = Boolean(data.chatId && (settings.botTokenSet || settings.sessionSet));
-  $('#driveContent').hidden = !driveReady;
-  $('#driveWhere').hidden = driveReady;
-  $('#driveConnectBot').hidden = Boolean(settings.botTokenSet);
-  $('#drivePick').hidden = !settings.botTokenSet;
-  $('#driveCreate').hidden = !settings.botTokenSet;
-  $('#driveSetupHint').textContent = settings.botTokenSet
-    ? 'Выберите существующий чат или создайте отдельный чат для документов и файлов.'
-    : 'Чтобы выбрать чат и отправлять в него файлы, подключите бота Telegram.';
-  driveChatInfo = data.chat ?? null;
-  renderStorageChat(storageById('drive'));
-
-  // Куда именно уедет файл — видно в момент перетаскивания, а не после.
-  // Личные снимки и рабочий диск легко перепутать, если назначение молчит
-  const where = drive.folder ? `папка «${drive.folder.split('/').at(-1)}»` : 'корень диска';
-  $('#driveDropWhere').textContent = `Отпустите — загружу в ${where}`;
-  $('#driveDropChat').textContent = data.chat?.title ? `чат «${data.chat.title}» в Telegram` : '';
-  $('#driveFolders').checked = data.folders;
-
-  renderCrumbs();
-  renderCols();
-  renderDriveBody(data, append);
-
-  paintSelection();
-  drive.offset += data.rows.length;
-  $('#driveMoreRow').hidden = drive.offset >= drive.total;
-  $('#driveCounter').textContent = `Показано ${Math.min(drive.offset, drive.total)} из ${drive.total}`;
-}
-
-// Что известно про чат диска — этим же пользуется шапка хранилища
-let driveChatInfo = null;
-
-function renderCrumbs() {
-  const box = $('#driveCrumbs');
-  box.innerHTML = '';
-
-  if (drive.query) {
-    const label = document.createElement('span');
-    label.className = 'crumb-current';
-    label.textContent = `Поиск: ${drive.query}`;
-    box.append(label);
-    return;
-  }
-
-  // Папка хранится путём «Договоры/2026/Аренда» — крошки разбирают его
-  // по звеньям, и каждое звено кликабельно, кроме последнего
-  const parts = drive.folder ? drive.folder.split('/') : [];
-  const crumbs = [{ label: 'Все файлы', path: '' }];
-  for (const [i, part] of parts.entries()) {
-    crumbs.push({ label: part, path: parts.slice(0, i + 1).join('/') });
-  }
-
-  for (const [i, crumb] of crumbs.entries()) {
-    if (i) {
-      const sep = document.createElement('span');
-      sep.className = 'crumb-sep';
-      sep.textContent = '›';
-      box.append(sep);
-    }
-    if (i === crumbs.length - 1) {
-      const here = document.createElement('span');
-      here.className = 'crumb-current';
-      here.textContent = crumb.label;
-      box.append(here);
-    } else {
-      const btn = document.createElement('button');
-      btn.textContent = crumb.label;
-      btn.addEventListener('click', () => guard(null, () => openFolder(crumb.path)));
-
-      // На крошку тоже можно бросить файл — так его поднимают на уровень выше
-      btn.addEventListener('dragover', (e) => {
-        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
-        e.preventDefault();
-        btn.classList.add('drop-here');
-      });
-      btn.addEventListener('dragleave', () => btn.classList.remove('drop-here'));
-      btn.addEventListener('drop', (e) => {
-        if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        btn.classList.remove('drop-here');
-        const file = dragged;
-        if (file) guard(null, () => moveFileTo(file, crumb.path));
-      });
-
-      box.append(btn);
-    }
-  }
-}
-
-function renderDriveBody(data, append) {
-  const box = $('#driveBody');
-  if (!append) box.innerHTML = '';
-
-  const list = document.createElement('div');
-  list.className = 'files-list';
-
-  // Подпапки идут первыми на любом уровне — как в любом файловом менеджере.
-  // Порядок внутри них слушается той же колонки: по имени — по имени,
-  // по размеру — по числу файлов. Даты у папки нет, тогда остаётся имя
-  if (!append && !drive.query) {
-    const folders = [...(data.list ?? [])];
-    const sign = drive.dir === 'asc' ? 1 : -1;
-    folders.sort((a, b) => (drive.sort === 'size'
-      ? sign * ((a.bytes ?? 0) - (b.bytes ?? 0))
-      : (drive.sort === 'name' ? sign : 1) * a.name.localeCompare(b.name, 'ru')));
-    for (const folder of folders) list.append(folderCard(folder));
-  }
-
-  for (const row of data.rows) list.append(fileCard(row));
-
-  if (!list.children.length) {
-    const empty = document.createElement('div');
-    empty.className = 'files-empty';
-    empty.innerHTML = drive.query
-      ? '<b>Ничего не нашлось</b>Попробуйте другое слово'
-      : '<b>Здесь пусто</b>Перетащите файлы в это окно — они уедут в Telegram';
-    box.append(empty);
-    return;
-  }
-
-  if (append && box.lastElementChild?.classList.contains('files-list')) {
-    box.lastElementChild.append(...list.children);
-  } else {
-    box.append(list);
-  }
-}
-
-function folderCard(folder) {
-  const card = document.createElement('div');
-  card.className = 'file-row folder';
-  card.title = folder.name;
-
-  const name = document.createElement('span');
-  name.className = 'file-name';
-  name.textContent = folder.name;
-
-  // Считаем всё, что внутри, вместе с вложенными папками: от папки
-  // «Договоры» человек ждёт числа всех договоров, а не только верхних
-  const parts = [];
-  if (folder.folders) parts.push(`${folder.folders} ${plural(folder.folders, 'папка', 'папки', 'папок')}`);
-  if (folder.n) parts.push(`${folder.n} ${plural(folder.n, 'файл', 'файла', 'файлов')} · ${humanSize(folder.bytes)}`);
-
-  const size = document.createElement('span');
-  size.className = 'file-sub col-size';
-  size.textContent = parts.join(' · ') || 'пусто';
-
-  const when = document.createElement('span');
-  when.className = 'file-sub col-date';
-  when.textContent = '';
-
-  // Папку тоже надо уметь убрать — раньше её можно было только завести
-  const menu = document.createElement('button');
-  menu.className = 'file-menu';
-  menu.textContent = '⋯';
-  menu.title = 'Что сделать с папкой';
-  menu.addEventListener('click', (e) => {
-    e.stopPropagation();
-    folderActions(folder, e);
-  });
-
-  card.append(fileGlyph(folder.name, { folder: true }), name, size, when, menu);
-  card.addEventListener('click', () => guard(null, () => openFolder(folder.path)));
-  card.addEventListener('contextmenu', (e) => folderActions(folder, e));
-
-  // Папка принимает перетащенный файл — и подсвечивается, пока его держат над ней
-  card.addEventListener('dragover', (e) => {
-    if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    card.classList.add('drop-here');
-  });
-  card.addEventListener('dragleave', () => card.classList.remove('drop-here'));
-  card.addEventListener('drop', (e) => {
-    if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    card.classList.remove('drop-here');
-    const file = dragged;
-    if (!file) return;
-    // Тащили отмеченное — переезжает вся пачка: иначе непонятно, почему
-    // подсвечено пять строк, а уехала одна
-    if (selection.size > 1 && selection.has(file.id)) {
-      guard(null, () => forEachSelected(
-        'Перекладываю',
-        (r) => api('/api/drive/move', { id: r.id, folder: folder.path, from: drive.folder }),
-        { done: (n) => `Переложено: ${n} → ${folder.path.split('/').join(' / ')}` },
-      ));
-      return;
-    }
-    guard(null, () => moveFileTo(file, folder.path));
-  });
-
-  return card;
-}
-
-function folderActions(folder, event) {
-  return openContextMenu(event, {
-    title: folder.name,
-    items: [
-      { label: 'Открыть', art: CTX_ART.folder, run: () => openFolder(folder.path) },
-      { label: 'Переименовать…', art: CTX_ART.rename, run: () => renameFolderAsked(folder) },
-      {
-        label: 'Отправить человеку…',
-        art: CTX_ART.share,
-        run: () => pickPersonAndSend({
-          title: `Кому отправить папку «${folder.name}»`,
-          send: (to) => api('/api/drive/share-folder', { path: folder.path, ...to }),
-          done: (who) => `Папка «${folder.name}» отправлена: ${who}`,
-        }),
-      },
-      'sep',
-      { label: 'Удалить папку', art: CTX_ART.trash, danger: true, run: () => removeFolderAsked(folder) },
-    ],
-  });
-}
-
-async function renameFolderAsked(folder) {
-  const name = await askText({
-    title: `Переименовать «${folder.name}»`,
-    text: 'Файлы останутся на месте — в Telegram сменится только название темы.',
-    placeholder: 'Новое имя',
-    value: folder.name,
-  });
-  if (!name || name === folder.name) return;
-
-  const r = await api('/api/drive/rename-folder', { path: folder.path, name, from: drive.folder });
-  // Если открыта сама переименованная папка, идти нужно уже по новому пути
-  if (drive.folder === folder.path) drive.folder = r.renamed.next;
-  else if (drive.folder.startsWith(`${folder.path}/`)) {
-    drive.folder = r.renamed.next + drive.folder.slice(folder.path.length);
-  }
-  await loadDrive();
-  toast(r.renamed.failed
-    ? `Папка переименована, но тему в Telegram переименовать не вышло`
-    : `Папка «${folder.name}» → «${name}»`);
-}
-
-async function removeFolderAsked(folder) {
-  const inside = [];
-  if (folder.folders) inside.push(`${folder.folders} ${plural(folder.folders, 'папка', 'папки', 'папок')}`);
-  if (folder.n) inside.push(`${folder.n} ${plural(folder.n, 'файл', 'файла', 'файлов')}`);
-
-  // Удаление темы Telegram не отменяет: спрашиваем прямо, что будет
-  const ok = await askConfirm({
-    title: `Удалить папку «${folder.name}»?`,
-    text: inside.length
-      ? `Внутри ${inside.join(' и ')}. Всё это будет удалено из Telegram безвозвратно — корзины у тем нет.`
-      : 'Папка пустая. Тема в Telegram будет удалена.',
-    icon: 'trash',
-    okText: 'Удалить',
-    danger: true,
-  });
-  if (!ok) return;
-
-  const r = await api('/api/drive/remove-folder', { path: folder.path, from: drive.folder });
-  await loadDrive();
-  toast(r.removed?.files
-    ? `Папка «${folder.name}» убрана: файлов ${r.removed.files}`
-    : `Папка «${folder.name}» убрана`);
-}
-
-function fileCard(r) {
-  const card = document.createElement('div');
-  card.className = 'file-row';
-  card.dataset.id = String(r.id);
-  card.title = `${r.name}${r.folder ? ` · папка ${r.folder}` : ''}`;
-  card.classList.toggle('selected', selection.has(r.id));
-
-  const icon = fileGlyph(r.name, { kind: r.file_type ?? r.kind });
-  if (r.status !== 'sent') icon.classList.add('pending');
-
-  // Галочка поверх значка: видна, когда на строку навели или её отметили.
-  // Так отметить можно мышью, не запоминая сочетаний клавиш
-  const pick = document.createElement('button');
-  pick.className = 'file-pick';
-  pick.title = 'Отметить';
-  pick.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.4 10.4 3 3 6.2-6.6"/></svg>';
-  pick.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleSelected(r, e.shiftKey);
-  });
-  icon.append(pick);
-
-  const name = document.createElement('span');
-  name.className = 'file-name';
-  name.textContent = r.name;
-
-  // Размер и дата — отдельными колонками, под шапкой, по которой сортируют
-  const size = document.createElement('span');
-  size.className = 'file-sub col-size';
-  size.textContent = r.status === 'sent' ? humanSize(r.size) : '';
-
-  const when = document.createElement('span');
-  when.className = 'file-sub col-date';
-  when.textContent = r.status === 'sent'
-    ? whenAdded(r)
-    : (r.last_error ? 'не ушёл' : 'в очереди');
-
-  // При поиске папка важнее даты: иначе непонятно, откуда файл
-  if (drive.query && r.folder) {
-    name.title = `${r.folder.split('/').join(' / ')} / ${r.name}`;
-    const where = document.createElement('small');
-    where.className = 'file-where';
-    where.textContent = r.folder.split('/').join(' / ');
-    name.append(where);
-  }
-
-  const menu = document.createElement('button');
-  menu.className = 'file-menu';
-  menu.textContent = '⋯';
-  menu.title = 'Что сделать';
-  menu.addEventListener('click', (e) => {
-    e.stopPropagation();
-    fileActions(r, e);
-  });
-
-  card.append(icon, name, size, when, menu);
-
-  // Щелчок открывает само сообщение в Telegram, правая кнопка — меню действий.
-  // С Ctrl (на маке — ⌘) и Shift щелчок отмечает: так в любом файловом
-  // менеджере, и человеку не нужно целиться в галочку
-  card.addEventListener('click', (e) => {
-    if (e.ctrlKey || e.metaKey || e.shiftKey || selection.size) {
-      toggleSelected(r, e.shiftKey);
-      return;
-    }
-    if (r.link) window.open(r.link, '_blank', 'noopener');
-    else toast('Файл ещё не отправлен', true);
-  });
-  card.addEventListener('contextmenu', (e) => {
-    // Правая кнопка по отмеченному — меню на всю пачку, а не на одну строку
-    if (selection.size > 1 && selection.has(r.id)) return bulkActions(e);
-    fileActions(r, e);
-  });
-
-  // Перетаскивание: файл можно бросить на папку — как в проводнике
-  card.draggable = true;
-  card.addEventListener('dragstart', (e) => {
-    dragged = r;
-    card.classList.add('dragging');
-    // Потащили то, что не отмечено, — значит, речь про него одного
-    if (!selection.has(r.id)) clearSelection();
-    e.dataTransfer.effectAllowed = 'move';
-    // Свой тип, чтобы отличать наш файл от файлов, притащенных из системы
-    e.dataTransfer.setData(DRAG_TYPE, String(r.id));
-    e.dataTransfer.setData('text/plain', r.name);
-  });
-  card.addEventListener('dragend', () => {
-    dragged = null;
-    card.classList.remove('dragging');
-  });
-
-  return card;
-}
-
-/** Когда файл попал на диск. «Сегодня» и «вчера» читаются лучше даты. */
-function whenAdded(r) {
-  const ms = Number(r.sent_at || r.taken_at || 0);
-  if (!ms) return '';
-
-  const date = new Date(ms);
-  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((day(new Date()) - day(date)) / 86400000);
-
-  if (days === 0) return `сегодня, ${date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
-  if (days === 1) return 'вчера';
-  if (days < 7) return `${days} ${plural(days, 'день', 'дня', 'дней')} назад`;
-
-  const sameYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) });
-}
-
-/* ── перетаскивание файлов по папкам ─────────────────────────────────────── */
-
-// Свой тип данных: по нему отличаем свой файл из списка от файлов,
-// притащенных из системы, — их принимает вся область целиком
-const DRAG_TYPE = 'application/x-cloudtelega-file';
-let dragged = null;
-
-/* ── дерево папок: раскрывается и сворачивается ──────────────────────────── */
-
-// Какие ветки человек раскрыл — помним между открытиями окна
-const treeOpen = new Set();
-
-/**
- * Окно «куда переложить»: всё дерево папок сразу, ветки раскрываются
- * треугольником. Плоский список годился, пока папки не вкладывались друг
- * в друга; теперь по нему было бы не понять, что во что входит.
- *
- * @param {{skip?:string}} opts skip — папка, в которой файл уже лежит:
- *   перекладывать в неё же и в её подпапки бессмысленно и вредно
- * @returns {Promise<string|null>} путь папки, '' — корень, null — отменили
- */
-async function pickFolderTree({ title, text, skip = '' }) {
-  const { folders } = await api('/api/drive/tree', {});
-
-  return openModal({
-    title,
-    text,
-    okText: '',
-    cancelText: 'Закрыть',
-    build: (body) => {
-      const box = document.createElement('div');
-      box.className = 'tree';
-
-      // Ветка видна, если раскрыты все её родители
-      const visible = (f) => f.path
-        .split('/')
-        .slice(0, -1)
-        .every((_, i, parts) => treeOpen.has(parts.slice(0, i + 1).join('/')));
-
-      const draw = () => {
-        box.innerHTML = '';
-        box.append(treeRow({ path: '', name: 'Корень диска', depth: 0, n: 0 }, folders, skip, draw));
-        for (const f of folders) if (visible(f)) box.append(treeRow(f, folders, skip, draw));
-      };
-
-      draw();
-      body.append(box);
-      return null;
-    },
-    collect: () => null,
-  });
-}
-
-function treeRow(folder, all, skip, redraw) {
-  const row = document.createElement('div');
-  row.className = 'tree-row';
-  row.style.setProperty('--depth', folder.depth ?? 0);
-
-  // У корня треугольника нет: верхние папки видны всегда, и сворачивать
-  // их было бы нечем — получилась бы кнопка, которая ничего не делает
-  const hasKids = Boolean(folder.path) && all.some((f) => f.path.startsWith(`${folder.path}/`));
-  const open = treeOpen.has(folder.path);
-
-  // Треугольник — отдельная кнопка рядом: раскрыть ветку и выбрать папку
-  // это разные намерения, и мешать их в один щелчок нельзя
-  const twist = document.createElement('button');
-  twist.className = 'tree-twist';
-  twist.type = 'button';
-  twist.disabled = !hasKids;
-  if (hasKids) {
-    twist.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 5.5 5 4.5-5 4.5"/></svg>';
-    twist.setAttribute('aria-expanded', String(open));
-    twist.title = open ? 'Свернуть' : 'Раскрыть';
-    twist.addEventListener('click', () => {
-      if (open) treeOpen.delete(folder.path);
-      else treeOpen.add(folder.path);
-      redraw();
-    });
-  }
-
-  const glyph = fileGlyph(folder.name, { folder: true });
-  glyph.classList.add('glyph-sm');
-
-  const name = document.createElement('b');
-  name.textContent = folder.name;
-  const sub = document.createElement('small');
-  sub.textContent = folder.n ? `${folder.n} ${plural(folder.n, 'файл', 'файла', 'файлов')}` : 'пусто';
-
-  const label = document.createElement('span');
-  label.className = 'tree-label';
-  label.append(name, sub);
-
-  const pick = document.createElement('button');
-  pick.className = 'tree-pick';
-  pick.type = 'button';
-  pick.append(glyph, label);
-
-  if (folder.path === skip) {
-    pick.disabled = true;
-    sub.textContent = 'файл уже здесь';
-  } else {
-    pick.addEventListener('click', () => closeModal(folder.path));
-  }
-
-  row.append(twist, pick);
-  return row;
-}
-
-/* ── кому отправить ──────────────────────────────────────────────────────── */
-
-/**
- * Выбор человека: сверху те, кому шлют чаще всего, ниже контакты Telegram,
- * и тут же поиск по всему Telegram. Смысл — чтобы почти никогда не
- * приходилось ничего набирать: обычно файл уходит одним и тем же людям.
- */
-async function pickPersonAndSend({ title, send, done }) {
-  const { people, account } = await api('/api/drive/people', {});
-
-  const asItem = (p) => ({
-    id: p.id,
-    label: p.name,
-    sub: [
-      p.often ? `отправляли ${p.times} ${plural(p.times, 'раз', 'раза', 'раз')}` : null,
-      p.username ? `@${p.username}` : null,
-      p.contact ? 'контакт' : p.wroteBot ? 'писал боту' : null,
-    ].filter(Boolean).join(' · '),
-    username: p.username,
-    name: p.name,
-    photo: `/api/user-photo?id=${encodeURIComponent(p.id)}`,
-  });
-
-  // Частые — наверх, отдельной группой: за ними человек и пришёл
-  const often = people.filter((p) => p.often).map(asItem);
-  const rest = people.filter((p) => !p.often).map(asItem);
-
-  const target = await pickFromList({
-    title,
-    text: 'Человек получит только это — копией в личные сообщения. Ни чата, ни остальных файлов он не увидит.',
-    // Группы подписываем, только если есть обе: одинокий заголовок
-    // над единственным списком ничего не объясняет
-    items: often.length && rest.length
-      ? [{ head: 'Кому чаще всего' }, ...often, { head: 'Контакты' }, ...rest]
-      : [...often, ...rest],
-    empty: 'Пока некому: войдите в аккаунт, чтобы увидеть контакты, или попросите человека написать боту.',
-    // Отдельного окна «найти в Telegram» больше нет: то же поле сначала
-    // отсеивает своих, а если человека среди них нет — ищет по Telegram.
-    // Человек набирает имя один раз и не думает, где оно ищется
-    search: {
-      placeholder: account ? 'Имя или @имя — ищу и в Telegram' : 'Имя или @имя',
-      remoteLabel: 'Из Telegram',
-      remote: account
-        ? async (query) => (await api('/api/drive/people/search', { query })).people.map(searchItem)
-        : null,
-    },
-  });
-  if (!target) return;
-
-  await send({ userId: target.id, username: target.username, name: target.name ?? target.label });
-  toast(done(target.name ?? target.label));
-}
-
-/** Человек, найденный по всему Telegram, — строкой для того же списка. */
-const searchItem = (p) => ({
-  id: p.id,
-  label: p.name,
-  sub: [p.username ? `@${p.username}` : null, p.contact ? 'ваш контакт' : null].filter(Boolean).join(' · '),
-  username: p.username,
-  name: p.name,
-  photo: `/api/user-photo?id=${encodeURIComponent(p.id)}`,
-});
-
-/* ── действия над файлом ─────────────────────────────────────────────────── */
-
-const fileOps = {
-  open: (r) => {
-    if (!r.link) throw new Error('Сообщение ещё не отправлено');
-    window.open(r.link, '_blank', 'noopener');
-  },
-
-  download: async (r) => {
-    const saved = await api('/api/drive/download', { id: r.id });
-    toast(`Скачано: ${saved.name} → ${saved.path}`);
-  },
-
-  // Подпись живёт в самом сообщении: её видят все, кто открыл чат,
-  // и правится она в любой момент — ради этого и берут канал
-  note: async (r) => {
-    const text = await askText({
-      title: 'Заметка к файлу',
-      text: 'Подпись под файлом в Telegram. Её увидят все, у кого есть доступ к чату, и вы сможете поправить её в любой момент.',
-      value: r.note ?? '',
-      placeholder: 'Например: договор подписан, оригинал у Маши',
-      okText: 'Сохранить',
-      allowEmpty: true,
-    });
-    if (text === null) return;
-    await api('/api/drive/note', { id: r.id, note: text });
-    await loadDrive();
-    toast(text ? 'Заметка сохранена' : 'Заметка убрана');
-  },
-
-  // Имя — то, по которому файл ищут и узнают. В Telegram оно записано
-  // в подписи, её программа поправит сама, если сообщение её
-  rename: async (r) => {
-    const name = await askText({
-      title: 'Переименовать файл',
-      text: 'Сам файл в Telegram останется прежним — поменяется имя в списке и подпись под ним.',
-      value: r.name,
-      placeholder: 'Новое имя',
-    });
-    if (!name || name === r.name) return;
-
-    const res = await api('/api/drive/rename', { id: r.id, name, from: drive.folder });
-    await loadDrive();
-    toast(res.renamed.caption
-      ? `«${r.name}» → «${name}»`
-      : `Переименован, но подпись в Telegram осталась прежней — это сообщение программа править не может`);
-  },
-
-  /**
-   * Отдать файл человеку. Ссылки «только на этот файл» в Telegram не бывает:
-   * доступ там даётся к чату целиком. Поэтому файл не «открывают», а посылают
-   * копией в личную переписку — человек получает ровно его и больше ничего.
-   */
-  share: (r) => pickPersonAndSend({
-    title: `Кому отправить «${r.name}»`,
-    send: (to) => api('/api/drive/share', { id: r.id, ...to }),
-    done: (who) => `«${r.name}» отправлен: ${who}`,
-  }),
-
-  move: async (r) => {
-    const target = await pickFolderTree({
-      title: 'Куда переложить',
-      text: 'В самом Telegram сообщение останется на месте — меняется только папка на диске.',
-      skip: r.folder ?? '',
-    });
-    if (target === null) return;
-    await moveFileTo(r, target);
-  },
-
-  remove: async (r) => {
-    const ok = await askConfirm({
-      title: `Убрать ${r.name} с диска?`,
-      text: 'Сообщение в Telegram будет удалено. Файл на компьютере, если он там есть, останется.',
-      icon: 'trash',
-      okText: 'Убрать',
-      danger: true,
-    });
-    if (!ok) return;
-    await api('/api/drive/remove', { id: r.id });
-    await loadDrive();
-    toast('Убрано с диска');
-  },
-};
-
-/**
- * Подпись правит только тот, кто послал сообщение: боту Telegram отвечает
- * «message can't be edited» на всё чужое. Крупные файлы уходят аккаунтом,
- * выложенные с телефона — человеком, и такие заметку из программы не примут.
- */
-const noteEditable = (r) => r.method === 'bot' || (r.method === 'mtproto' && state?.settings.sessionSet);
-
-/** Один список действий — и для меню по правой кнопке, и для кнопки «⋯». */
-function fileMenuItems(r) {
-  const items = [
-    { label: 'Открыть в Telegram', art: CTX_ART.open, run: () => fileOps.open(r) },
-    { label: 'Скачать на компьютер', art: CTX_ART.download, run: () => fileOps.download(r) },
-    { label: 'Отправить человеку…', art: CTX_ART.share, run: () => fileOps.share(r) },
-    'sep',
-  ];
-
-  if (noteEditable(r)) items.push({ label: 'Заметка к файлу', art: CTX_ART.note, run: () => fileOps.note(r) });
-  items.push(
-    { label: 'Переименовать…', art: CTX_ART.rename, run: () => fileOps.rename(r) },
-    { label: 'Переложить в папку…', art: CTX_ART.move, run: () => fileOps.move(r) },
-    'sep',
-    { label: 'Убрать с диска', art: CTX_ART.trash, danger: true, run: () => fileOps.remove(r) },
-  );
-  return items;
-}
-
-const fileActions = (r, event) => openContextMenu(event, { title: r.name, items: fileMenuItems(r) });
-
-/* ── отметить несколько и сделать со всеми разом ─────────────────────────── */
-
-/**
- * Что отмечено: id файлов. Отмечаются только файлы — действия пачкой
- * (скачать, переложить, отправить, убрать) все про них; папка остаётся
- * со своим меню, там и удаление другое — вместе с темой в Telegram.
- *
- * `anchor` — строка, от которой отсчитывается выделение с Shift.
- */
-const selection = new Set();
-let anchor = null;
-
-/** Все файлы на экране в том порядке, в каком они видны: нужно для Shift. */
-const shownFiles = () => (drive.rows ?? []);
-
-function toggleSelected(r, range = false) {
-  const rows = shownFiles();
-  if (range && anchor !== null) {
-    const from = rows.findIndex((x) => x.id === anchor);
-    const to = rows.findIndex((x) => x.id === r.id);
-    if (from >= 0 && to >= 0) {
-      for (const row of rows.slice(Math.min(from, to), Math.max(from, to) + 1)) selection.add(row.id);
-      return paintSelection();
-    }
-  }
-
-  if (selection.has(r.id)) selection.delete(r.id);
-  else selection.add(r.id);
-  anchor = r.id;
-  paintSelection();
-}
-
-function clearSelection() {
-  if (!selection.size) return;
-  selection.clear();
-  anchor = null;
-  paintSelection();
-}
-
-/** Перерисовывает отметки и полосу действий, не трогая сам список. */
-function paintSelection() {
-  // Отмеченное могло уехать со сменой папки или из-за поиска — забываем о нём
-  const alive = new Set(shownFiles().map((r) => r.id));
-  for (const id of selection) if (!alive.has(id)) selection.delete(id);
-
-  for (const card of $$('#driveBody .file-row[data-id]')) {
-    card.classList.toggle('selected', selection.has(Number(card.dataset.id)));
-  }
-
-  const n = selection.size;
-  $('#driveBulk').hidden = !n;
-  $('#driveBulkCount').textContent = `Отмечено ${n} ${plural(n, 'файл', 'файла', 'файлов')}`;
-  // Сообщения всплывают там же, внизу по центру, и легли бы прямо на полосу.
-  // Действия пачкой как раз ими и отчитываются — поднимаем их повыше
-  document.body.classList.toggle('with-bulk', Boolean(n));
-}
-
-/** Отмеченные записи целиком — по ним и работают действия пачкой. */
-const selectedRows = () => shownFiles().filter((r) => selection.has(r.id));
-
-/**
- * Делает одно и то же со всеми отмеченными и показывает, чем кончилось.
- * По одному, а не разом: Telegram не любит очередь запросов, а так
- * человек видит, сколько прошло, даже если что-то одно не вышло.
- */
-async function forEachSelected(what, run, { done }) {
-  const rows = selectedRows();
-  let ok = 0;
-  const failed = [];
-
-  toast(`${what}: 0 из ${rows.length}…`);
-  for (const r of rows) {
-    try {
-      await run(r);
-      ok += 1;
-      toast(`${what}: ${ok} из ${rows.length}…`);
-    } catch (err) {
-      failed.push(`${r.name}: ${err.message}`);
-    }
-  }
-
-  clearSelection();
-  await loadDrive();
-  if (failed.length) toast(`${done(ok)}, не вышло ${failed.length}: ${failed[0]}`, true);
-  else toast(done(ok));
-}
-
-const bulkActions = (event) => openContextMenu(event, {
-  title: `Отмечено ${selection.size}`,
-  items: [
-    { label: 'Скачать на компьютер', art: CTX_ART.download, run: bulkOps.download },
-    { label: 'Отправить человеку…', art: CTX_ART.share, run: bulkOps.share },
-    { label: 'Переложить в папку…', art: CTX_ART.move, run: bulkOps.move },
-    'sep',
-    { label: 'Убрать с диска', art: CTX_ART.trash, danger: true, run: bulkOps.remove },
-  ],
-});
-
-const bulkOps = {
-  download: () => forEachSelected(
-    'Скачиваю',
-    (r) => api('/api/drive/download', { id: r.id }),
-    { done: (n) => `Скачано файлов: ${n}` },
-  ),
-
-  move: async () => {
-    const n = selection.size;
-    const folder = await pickFolderTree({
-      title: `Куда переложить ${n} ${plural(n, 'файл', 'файла', 'файлов')}`,
-      text: 'В самом Telegram сообщения останутся на месте — меняется только папка на диске.',
-      // Папку, где отмеченные и так лежат, предлагать незачем. При поиске
-      // они могут быть из разных мест — тогда не запрещаем ничего
-      skip: drive.query ? null : drive.folder,
-    });
-    // Закрыли окно, ничего не выбрав, — это отказ. Корень диска приходит
-    // пустой строкой, и спутать его с отказом нельзя
-    if (folder === null) return;
-    await forEachSelected(
-      'Перекладываю',
-      (r) => api('/api/drive/move', { id: r.id, folder, from: drive.folder }),
-      { done: (n) => `Переложено: ${n} → ${folder ? folder.split('/').join(' / ') : 'корень диска'}` },
-    );
-  },
-
-  // Одному человеку — всю пачку: спрашиваем один раз, шлём по одному
-  share: async () => {
-    const rows = selectedRows();
-    await pickPersonAndSend({
-      title: `Кому отправить ${rows.length} ${plural(rows.length, 'файл', 'файла', 'файлов')}`,
-      send: async (to) => {
-        for (const r of rows) await api('/api/drive/share', { id: r.id, ...to });
-      },
-      done: (who) => `Отправлено файлов: ${rows.length} → ${who}`,
-    });
-    clearSelection();
-    await loadDrive();
-  },
-
-  remove: async () => {
-    const n = selection.size;
-    const ok = await askConfirm({
-      title: `Убрать ${n} ${plural(n, 'файл', 'файла', 'файлов')} с диска?`,
-      text: 'Сообщения в Telegram будут удалены. Файлы на компьютере, если они там есть, останутся.',
-      icon: 'trash',
-      okText: 'Убрать',
-      danger: true,
-    });
-    if (!ok) return;
-    await forEachSelected(
-      'Убираю',
-      (r) => api('/api/drive/remove', { id: r.id }),
-      { done: (done) => `Убрано с диска: ${done}` },
-    );
-  },
-};
-
-$('#bulkDownload').addEventListener('click', (e) => guard(e.currentTarget, bulkOps.download));
-$('#bulkMove').addEventListener('click', (e) => guard(e.currentTarget, bulkOps.move));
-$('#bulkShare').addEventListener('click', (e) => guard(e.currentTarget, bulkOps.share));
-$('#bulkRemove').addEventListener('click', (e) => guard(e.currentTarget, bulkOps.remove));
-$('#bulkClear').addEventListener('click', clearSelection);
-
-/**
- * Клавиши как в файловом менеджере. Только когда открыт диск и курсор
- * не в поле ввода: иначе Ctrl+A выделял бы файлы вместо текста в поиске.
- */
-document.addEventListener('keydown', (e) => {
-  if ($('#pane-drive')?.classList.contains('active') !== true) return;
-  if (!$('#modal').hidden) return;
-  const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '');
-
-  if (e.key === 'Escape' && selection.size) {
-    clearSelection();
-    return;
-  }
-  if (typing) return;
-
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-    e.preventDefault();
-    for (const r of shownFiles()) selection.add(r.id);
-    paintSelection();
-    return;
-  }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && selection.size) {
-    e.preventDefault();
-    guard(null, bulkOps.remove);
-  }
-});
-
-
-async function moveFileTo(r, folder) {
-  await api('/api/drive/move', { id: r.id, folder, from: drive.folder });
-  await loadDrive();
-  toast(folder ? `«${r.name}» → ${folder.split('/').join(' / ')}` : `«${r.name}» → корень диска`);
-}
-
-async function openFolder(name) {
-  drive.folder = name;
-  drive.query = '';
-  $('#driveSearch').value = '';
-  await loadDrive();
-}
-
-/* ── перетаскивание ──────────────────────────────────────────────────────── */
-
-const dropZone = () => $('#driveDrop');
-let dragDepth = 0;
-
-// dragenter/dragleave срабатывают и на вложенных элементах, поэтому считаем глубину
-dropZone().addEventListener('dragenter', (e) => {
-  if (!e.dataTransfer?.types?.includes('Files')) return;
-  e.preventDefault();
-  dragDepth += 1;
-  dropZone().classList.add('over');
-});
-dropZone().addEventListener('dragover', (e) => {
-  if (!e.dataTransfer?.types?.includes('Files')) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'copy';
-});
-dropZone().addEventListener('dragleave', () => {
-  dragDepth = Math.max(0, dragDepth - 1);
-  if (!dragDepth) dropZone().classList.remove('over');
-});
-dropZone().addEventListener('drop', (e) => {
-  // Свой файл, который тащат между папками, сюда не относится:
-  // его ловят сами папки, а мимо папки — значит, передумали
-  if (!e.dataTransfer?.types?.includes('Files')) return;
-  e.preventDefault();
-  dragDepth = 0;
-  dropZone().classList.remove('over');
-  const files = [...(e.dataTransfer?.files ?? [])];
-  if (files.length) guard(null, () => uploadFiles(files));
-});
-
-/**
- * Шапка колонок: щелчок сортирует по ней, повторный переворачивает порядок.
- * Так это устроено в любом файловом менеджере, и объяснять ничего не надо.
- */
-function renderCols() {
-  for (const btn of $$('#driveCols .col')) {
-    const mine = btn.dataset.sort === drive.sort;
-    btn.classList.toggle('active', mine);
-    btn.dataset.dir = mine ? drive.dir : '';
-    btn.setAttribute('aria-sort', mine ? (drive.dir === 'asc' ? 'ascending' : 'descending') : 'none');
-  }
-}
-
-$$('#driveCols .col').forEach((btn) => btn.addEventListener('click', () => guard(null, async () => {
-  const by = btn.dataset.sort;
-  // Та же колонка — переворачиваем; новая — начинаем с привычного порядка:
-  // имя от А, размер и дата — от большего и от свежего
-  if (drive.sort === by) drive.dir = drive.dir === 'asc' ? 'desc' : 'asc';
-  else drive.dir = by === 'name' ? 'asc' : 'desc';
-  drive.sort = by;
-  renderCols();
-  await loadDrive();
-})));
-
-$('#drivePickFiles').addEventListener('click', () => $('#driveFileInput').click());
-$('#driveFileInput').addEventListener('change', () => {
-  const files = [...($('#driveFileInput').files ?? [])];
-  $('#driveFileInput').value = '';
-  if (files.length) guard(null, () => uploadFiles(files));
-});
-
-/** Загружает выбранные файлы по одному, показывая полоску на каждый. */
-/**
- * Куда на диске ляжет файл. Когда человек выбрал папку целиком, браузер
- * отдаёт вместе с каждым файлом его путь внутри неё (webkitRelativePath) —
- * из него и строим папку, чтобы дерево на диске совпало с деревом на
- * компьютере. Обычные перетащенные файлы такого пути не имеют и ложатся
- * туда, где человек стоит.
- */
-function folderOfFile(file) {
-  const rel = file.webkitRelativePath || '';
-  const inside = rel.split('/').slice(0, -1).filter(Boolean).join('/');
-  return [drive.folder, inside].filter(Boolean).join('/');
-}
-
-async function uploadFiles(files) {
-  if (!drive.data?.chatId) throw new Error('Сначала выберите чат для диска');
-
-  const box = $('#driveUploads');
-  const list = $('#uploadsList');
-  box.hidden = false;
-  box.classList.remove('folded');
-  $('#uploadsFold').setAttribute('aria-expanded', 'true');
-  list.innerHTML = '';
-
-  const total = files.length;
-  const bytes = files.reduce((sum, f) => sum + f.size, 0);
-  const into = drive.data?.chat?.title ? ` в «${drive.data.chat.title}»` : '';
-  $('#uploadsTitle').textContent = total === 1
-    ? `Загружаю файл${into}`
-    : `Загружаю ${total} ${plural(total, 'файл', 'файла', 'файлов')}${into}`;
-  $('#uploadsSub').textContent = humanSize(bytes);
-
-  let ok = 0;
-  let failed = 0;
-
-  for (const [i, file] of files.entries()) {
-    const row = uploadRow(file.name, file.size, folderOfFile(file));
-    list.append(row.el);
-    $('#uploadsSub').textContent = `${i + 1} из ${total} · ${humanSize(bytes)}`;
-
-    try {
-      const res = await sendOneFile(file, folderOfFile(file), row.progress);
-      if (res.status === 'duplicate') { row.done('уже есть'); ok += 1; }
-      else if (res.status === 'failed') { row.fail(res.error ?? 'не вышло'); failed += 1; }
-      else { row.done('готово'); ok += 1; }
-    } catch (err) {
-      row.fail(err.message);
-      failed += 1;
-    }
-  }
-
-  $('#uploadsTitle').textContent = failed ? 'Загружено с ошибками' : 'Готово';
-  $('#uploadsSub').textContent = failed ? `${ok} из ${total}, не вышло ${failed}` : `${ok} ${plural(ok, 'файл', 'файла', 'файлов')} · ${humanSize(bytes)}`;
-
-  await loadDrive();
-  await refresh().catch(() => {});
-
-  // Успешное убираем само; с ошибками оставляем — их надо прочитать
-  if (!failed) {
-    setTimeout(() => {
-      list.innerHTML = '';
-      box.hidden = true;
-    }, 3500);
-  }
-}
-
-// Окошко загрузки можно свернуть в одну строку или закрыть совсем —
-// сама загрузка при этом продолжается, закрывается только окошко
-$('#uploadsFold').addEventListener('click', () => {
-  const box = $('#driveUploads');
-  const folded = box.classList.toggle('folded');
-  $('#uploadsFold').setAttribute('aria-expanded', String(!folded));
-  $('#uploadsFold').title = folded ? 'Развернуть' : 'Свернуть';
-});
-
-$('#uploadsClose').addEventListener('click', () => {
-  $('#driveUploads').hidden = true;
-  $('#uploadsList').innerHTML = '';
-});
-
-/**
- * Один файл — сырым телом запроса. XMLHttpRequest, а не fetch: только он
- * показывает, сколько байт уже ушло, а без прогресса большой файл выглядит
- * как зависание.
- */
-function sendOneFile(file, folder, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/drive/receive');
-    xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
-    xhr.setRequestHeader('x-folder', encodeURIComponent(folder || ''));
-    xhr.upload.addEventListener('progress', (e) => {
-      if (e.lengthComputable) onProgress(e.loaded / e.total);
-    });
-    xhr.addEventListener('load', () => {
-      let data;
-      try {
-        data = JSON.parse(xhr.responseText);
-      } catch {
-        return reject(new Error('сервер ответил непонятно'));
-      }
-      if (xhr.status >= 400) return reject(new Error(data.error ?? `ошибка ${xhr.status}`));
-      resolve(data);
-    });
-    xhr.addEventListener('error', () => reject(new Error('связь с программой оборвалась')));
-    xhr.send(file);
-  });
-}
-
-/**
- * Строка загрузки. Пока байты идут — растёт полоса и проценты; когда файл
- * ушёл целиком, длина расти перестаёт, а он ещё едет в Telegram, поэтому
- * дальше полоса переливается: иначе выглядит как зависание на 100 %.
- */
-function uploadRow(name, size, folder = '') {
-  const el = document.createElement('div');
-  el.className = 'upload-row';
-
-  const main = document.createElement('div');
-  main.className = 'upload-main';
-
-  const label = document.createElement('span');
-  label.className = 'upload-name';
-  label.textContent = name;
-  // Когда грузят папку целиком, имена файлов повторяются — без пути
-  // непонятно, какой из десяти «отчёт.pdf» сейчас едет
-  if (folder) label.title = `${folder}/${name}`;
-  const where = document.createElement('small');
-  where.className = 'upload-where';
-  where.textContent = folder ? folder.split('/').join(' / ') : '';
-  if (folder) label.append(' ', where);
-
-  const track = document.createElement('div');
-  track.className = 'upload-track';
-  const fill = document.createElement('div');
-  fill.className = 'upload-fill';
-  track.append(fill);
-  main.append(label, track);
-
-  const side = document.createElement('div');
-  side.className = 'upload-side';
-  const stateEl = document.createElement('span');
-  stateEl.className = 'upload-state';
-  stateEl.textContent = humanSize(size ?? 0);
-  const mark = document.createElement('span');
-  mark.className = 'upload-mark';
-  side.append(stateEl, mark);
-
-  el.append(fileGlyph(name), main, side);
-
-  const tick = '<svg viewBox="0 0 20 20"><path stroke="currentColor" d="m4.6 10.4 3.4 3.4 7.4-7.6"/></svg>';
-  const cross = '<svg viewBox="0 0 20 20"><path stroke="currentColor" d="m6 6 8 8M14 6l-8 8"/></svg>';
-
-  return {
-    el,
-    progress: (ratio) => {
-      fill.style.width = `${Math.round(ratio * 100)}%`;
-      if (ratio >= 1) {
-        el.classList.add('sending');
-        stateEl.textContent = 'отправляю…';
-      } else {
-        stateEl.textContent = `${Math.round(ratio * 100)} %`;
-      }
-    },
-    done: (text) => {
-      el.classList.remove('sending');
-      el.classList.add('done');
-      fill.style.width = '100%';
-      stateEl.textContent = text;
-      mark.innerHTML = tick;
-    },
-    fail: (text) => {
-      el.classList.remove('sending');
-      el.classList.add('err');
-      fill.style.width = '100%';
-      stateEl.textContent = text;
-      mark.innerHTML = cross;
-    },
-  };
-}
-
-/* ── папки, поиск, вид ───────────────────────────────────────────────────── */
-
-$('#driveNewFolder').addEventListener('click', (e) => guard(e.target.closest('button'), async () => {
-  // Папку заводим там, где человек сейчас стоит: зашёл в «Договоры» —
-  // новая папка появится внутри «Договоров», а не в корне
-  const here = drive.folder;
-  const name = await askText({
-    title: here ? `Новая папка в «${here.split('/').at(-1)}»` : 'Новая папка',
-    text: 'Папка на диске — это тема в чате Telegram, её будет видно и там.',
-    placeholder: 'Например, Договоры',
-    okText: 'Создать',
-  });
-  if (!name) return;
-  await api('/api/drive/folder', { name, parent: here });
-  await loadDrive();
-  toast(`Папка «${name}» создана`);
-}));
-
-let driveTimer = null;
-$('#driveSearch').addEventListener('input', () => {
-  $('#driveSearchClear').hidden = !$('#driveSearch').value;
-  clearTimeout(driveTimer);
-  driveTimer = setTimeout(() => guard(null, async () => {
-    drive.query = $('#driveSearch').value.trim();
-    await loadDrive();
-  }), 300);
-});
-
-$('#driveSearchClear').addEventListener('click', () => guard(null, async () => {
-  $('#driveSearch').value = '';
-  $('#driveSearchClear').hidden = true;
-  drive.query = '';
-  await loadDrive();
-  $('#driveSearch').focus();
-}));
-
-// Escape в поиске очищает — привычка из системных окон
-$('#driveSearch').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('#driveSearch').value) {
-    e.stopPropagation();
-    $('#driveSearchClear').click();
-  }
-});
-
-
-$('#driveMore').addEventListener('click', (e) => guard(e.target, () => loadDrive({ append: true })));
-
-/* ── чат диска и загрузка папки целиком ──────────────────────────────────── */
-
-// Настоящий выбор папки: браузер отдаёт файлы вместе с их путём внутри неё,
-// поэтому дерево на диске повторяет дерево на компьютере. Раньше здесь
-// спрашивали путь текстом, а потом перебрасывали в чужую вкладку — и то,
-// и другое сбивало с толку
-$('#driveAdd').addEventListener('click', () => $('#driveDirInput').click());
-
-$('#driveDirInput').addEventListener('change', () => {
-  const files = [...($('#driveDirInput').files ?? [])];
-  $('#driveDirInput').value = '';
-  if (!files.length) return;
-
-  const top = files[0].webkitRelativePath?.split('/')[0] ?? '';
-  const depth = Math.max(...files.map((f) => (f.webkitRelativePath?.split('/').length ?? 1) - 1));
-  toast(top
-    ? `Папка «${top}»: ${files.length} ${plural(files.length, 'файл', 'файла', 'файлов')}`
-      + (depth > 1 ? `, вложенность ${depth}` : '')
-    : `Файлов: ${files.length}`);
-  guard(null, () => uploadFiles(files));
-});
-
-$('#driveFolders').addEventListener('change', () => guard(null, async () => {
-  await api('/api/settings', { DRIVE_FOLDERS: String($('#driveFolders').checked) });
-  toast($('#driveFolders').checked ? 'Папки будут темами в чате' : 'Всё одной лентой');
-}));
-
-// Чат меняют прямо из шапки хранилища — у каждого свой способ его выбрать
-$('#storageChat').addEventListener('click', (e) => guard(e.target.closest('button'), async () => {
-  if (!state?.settings.botTokenSet) return openSetup('bot', openStorage === 'drive' ? 'drive' : 'chat');
-  if (openStorage === 'drive') return pickDriveChat();
-  show('chat');
-  toast('Чат для снимков выбирается на шаге «Куда складывать»');
-}));
-
-/**
- * Один чат — одно хранилище. Оба выбора строятся здесь, поэтому список
- * и подписи в них одинаковые: раньше диск и фотоархив показывали разное
- * и называли одно и то же по-разному.
- *
- * Чат, занятый другим хранилищем, не предлагается вовсе: личные снимки
- * и рабочий диск не должны случайно оказаться в одном месте.
- */
 const CREATE_ART = '<path d="M3.4 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2V7.4Z"/><path d="M11 10.6v4.2M8.9 12.7h4.2"/>';
 
 function chatSub(chat) {
@@ -3655,338 +2046,6 @@ async function addChatByHand() {
   };
 }
 
-async function pickDriveChat() {
-  const picked = await pickStorageChat({
-    title: 'Где хранить диск',
-    text: 'Диску нужен свой чат, отдельный от снимков: к диску вы будете пускать посторонних, '
-      + 'а личные снимки показывать им ни к чему.',
-    busyChatId: state?.settings.chatId,
-    currentChatId: state?.settings.driveChatId,
-    createLabel: 'Создать новую группу',
-    createSub: 'Приватная, с темами — программа сделает всё сама',
-  });
-  if (!picked) return;
-
-  if (picked.id === '__new__') return createDriveChat();
-
-  await api('/api/settings', { DRIVE_CHAT_ID: picked.id });
-  await refresh();
-  await loadDrive();
-  toast(`Диск: «${picked.label}»`);
-}
-
-async function createDriveChat() {
-  if (!state?.settings.sessionSet) {
-    openSetup('account', 'drive');
-    return;
-  }
-  const title = await askText({
-    title: 'Название группы для диска',
-    text: 'Программа создаст приватную супергруппу с темами и сделает бота администратором.',
-    value: 'Мой диск',
-    okText: 'Создать',
-  });
-  if (!title) return;
-
-  const created = await api('/api/create-group', { title, topics: true });
-  await api('/api/settings', { DRIVE_CHAT_ID: created.chatId });
-  await refresh();
-  await loadDrive();
-  toast(`Диск создан: «${created.title}»`);
-  for (const w of created.warnings ?? []) toast(w, true);
-}
-
-$('#drivePick').addEventListener('click', (e) => guard(e.target, pickDriveChat));
-$('#driveCreate').addEventListener('click', (e) => guard(e.target, createDriveChat));
-
-/* ── доступ: ссылки со сроком и гости ────────────────────────────────────── */
-
-/* ── общий список: чтобы у всех участников было одинаково ────────────────── */
-
-// У каждого хранилища свой список и свой чат: диск и снимки не смешиваются
-const syncStorageId = () => (openStorage === 'drive' ? 'drive' : 'photos');
-
-async function loadSync() {
-  const app = storageById(openStorage);
-  const data = await api('/api/sync', { storage: syncStorageId() }).catch((err) => {
-    toast(err.message, true);
-    return null;
-  });
-  if (!data) return;
-
-  const lead = $('#syncLead');
-  lead.textContent = 'Список файлов ';
-  const where = document.createElement('b');
-  where.textContent = app?.title ?? 'хранилища';
-  lead.append(
-    where,
-    ' лежит на этом компьютере. Чтобы остальные участники видели то же самое, выложите его в чат — '
-    + 'и забирайте оттуда, когда кто-то другой что-то добавил.',
-  );
-
-  $('#syncNumbers').innerHTML = '';
-  const stat = (value, caption) => {
-    const box = document.createElement('div');
-    box.className = 'stat';
-    const b = document.createElement('b');
-    b.textContent = value;
-    const small = document.createElement('small');
-    small.textContent = caption;
-    box.append(b, small);
-    return box;
-  };
-  $('#syncNumbers').append(
-    stat(data.publishedAt ? timeAgo(data.publishedAt) : 'никогда', 'список выкладывали в чат'),
-    stat(data.messageId ? `№ ${data.messageId}` : 'нет', 'сообщение со списком'),
-  );
-
-  $('#syncPull').disabled = !data.messageId;
-  $('#syncPublishSub').textContent = data.messageId
-    ? 'Прежний список останется в чате — программа читает самый свежий'
-    : 'Свежий список уедет в чат хранилища отдельным сообщением';
-}
-
-// Синхронизировать можно прямо с файлов — не уходя на отдельную вкладку
-$('#driveSync').addEventListener('click', (e) => guard(e.target.closest('button'), async () => {
-  const r = await api('/api/sync/publish', { storage: 'drive' });
-  toast(`Список обновлён: ${r.rows} ${plural(r.rows, 'запись', 'записи', 'записей')}`);
-}));
-
-$('#syncRestore').addEventListener('click', (e) => guard(e.target, async () => {
-  const { storages } = await api('/api/sync/restore', {});
-  const good = storages.filter((x) => !x.problem);
-  const added = good.reduce((n, x) => n + (x.added ?? 0), 0);
-  for (const bad of storages.filter((x) => x.problem)) toast(`${bad.title}: ${bad.problem}`, true);
-  if (good.length) {
-    await loadDrive().catch(() => {});
-    await loadSync();
-    toast(added ? `Подтянуто записей: ${added}` : 'Всё уже на месте — нового не нашлось');
-  }
-}));
-
-$('#syncPublish').addEventListener('click', (e) => guard(e.target, async () => {
-  const r = await api('/api/sync/publish', { storage: syncStorageId() });
-  await loadSync();
-  toast(`Список «${r.title}» выложен: ${r.rows} ${plural(r.rows, 'запись', 'записи', 'записей')}`);
-}));
-
-$('#syncPull').addEventListener('click', (e) => guard(e.target, async () => {
-  const r = await api('/api/sync/pull', { storage: syncStorageId() });
-  await loadSync();
-  if (openStorage === 'drive') await loadDrive();
-  toast(r.added
-    ? `Добавлено записей: ${r.added} из ${r.total}`
-    : 'Нового ничего не нашлось — у вас уже всё есть');
-}));
-
-let accessData = null;
-
-async function loadAccess() {
-  const chatId = activeStorageChat();
-  const settings = state?.settings ?? {};
-  const ready = Boolean(chatId && settings.botTokenSet);
-  $('#accessContent').hidden = !ready;
-  $('#accessSetup').hidden = ready;
-  $('#accessConnectBot').hidden = Boolean(settings.botTokenSet);
-  $('#accessSelectChat').hidden = !settings.botTokenSet || Boolean(chatId);
-  const storage = storageById(openStorage);
-  const chat = settings.chats?.[String(chatId)]?.title || chatId;
-  $('#accessLead').textContent = ready
-    ? `Ссылка даст доступ к чату «${chat}». Укажите, кого и на какой срок пригласить.`
-    : settings.botTokenSet
-      ? `Сначала выберите чат для хранилища «${storage.title}».`
-      : 'Подключите бота Telegram. Он сможет создавать ссылки и закрывать доступ.';
-  $('#accessAutomation').hidden = Boolean(state?.bot?.connected);
-  if (!ready) return;
-
-  const result = await api('/api/access', { chatId }).catch((err) => {
-    toast(err.message, true);
-    return null;
-  });
-  if (!result || chatId !== activeStorageChat()) return;
-  accessData = result;
-
-  renderAccessPresets();
-
-  const live = accessData.guests.filter((g) => !g.expired).length;
-  $('#accessNumbers').innerHTML = `
-    <div class="stat"><b>${live}</b><small>гостей с открытым доступом</small></div>
-    <div class="stat"><b>${accessData.invites.filter((i) => !i.dead).length}</b><small>действующих ссылок</small></div>`;
-
-  renderAccessLinks();
-  renderAccessGuests();
-}
-
-$('#accessSelectChat').addEventListener('click', (e) => guard(e.currentTarget, async () => {
-  if (openStorage === 'drive') {
-    await pickDriveChat();
-    await loadAccess();
-  } else {
-    openSetup('chat', 'access');
-  }
-}));
-
-function renderAccessPresets() {
-  const seg = $('#segAccess');
-  if (seg.children.length) return;
-  for (const [i, preset] of (accessData?.presets ?? []).entries()) {
-    const label = document.createElement('label');
-    const input = document.createElement('input');
-    input.type = 'radio';
-    input.name = 'accpreset';
-    input.value = preset.id;
-    if (preset.id === 'week') input.checked = true;
-    const span = document.createElement('span');
-    span.textContent = preset.label;
-    label.append(input, span);
-    seg.append(label);
-    void i;
-  }
-}
-
-function renderAccessLinks() {
-  const box = $('#accessLinks');
-  box.innerHTML = '';
-  if (!accessData.invites.length) {
-    box.innerHTML = '<div class="row"><div class="row-label"><b>Ссылок пока нет</b><small>Создайте выше — и отправьте тому, кого пускаете</small></div></div>';
-    return;
-  }
-
-  for (const invite of accessData.invites) {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = '<div class="row-label"><b></b><small></small></div>';
-    row.querySelector('b').textContent = invite.name || 'Без названия';
-    row.querySelector('small').textContent =
-      `Доступ: ${invite.accessLabel} · ссылка ${invite.dead ? 'уже не работает' : `живёт ${invite.linkLeft}`}` +
-      `${invite.used ? ` · вошли: ${invite.used}` : ''}`;
-
-    const side = document.createElement('div');
-    side.className = 'row-side';
-
-    const copy = document.createElement('button');
-    copy.className = 'btn btn-small';
-    copy.textContent = 'Скопировать';
-    copy.disabled = invite.dead;
-    copy.addEventListener('click', () => guard(copy, async () => {
-      await navigator.clipboard.writeText(invite.link);
-      toast('Ссылка скопирована — отправьте её тому, кого пускаете');
-    }));
-
-    const revoke = document.createElement('button');
-    revoke.className = 'btn btn-small btn-danger';
-    revoke.textContent = 'Отозвать';
-    revoke.addEventListener('click', () => guard(revoke, async () => {
-      accessData = await api('/api/access/revoke', { link: invite.link, chatId: activeStorageChat() });
-      renderAccessLinks();
-      toast('Ссылка отозвана — по ней больше не войти');
-    }));
-
-    side.append(copy, revoke);
-    row.append(side);
-    box.append(row);
-  }
-}
-
-function renderAccessGuests() {
-  const box = $('#accessGuests');
-  box.innerHTML = '';
-  if (!accessData.guests.length) {
-    box.innerHTML = '<div class="row"><div class="row-label"><b>Гостей нет</b><small>Никто ещё не вошёл по вашим ссылкам</small></div></div>';
-    return;
-  }
-
-  for (const guest of accessData.guests) {
-    const row = document.createElement('div');
-    row.className = 'row';
-
-    const avatar = makeAvatar({
-      key: guest.user_id,
-      letter: guest.username ?? guest.name,
-      photo: `/api/user-photo?id=${encodeURIComponent(guest.user_id)}`,
-    });
-
-    const label = document.createElement('div');
-    label.className = 'row-label';
-    const title = document.createElement('b');
-    title.textContent = guest.username ? `@${guest.username}` : guest.name;
-    const sub = document.createElement('small');
-    sub.textContent = `${guest.expired ? 'срок истёк — уберём при ближайшей проверке' : `осталось ${guest.left}`}` +
-      `${guest.invite_name ? ` · по ссылке «${guest.invite_name}»` : ''}`;
-    label.append(title, sub);
-
-    const side = document.createElement('div');
-    side.className = 'row-side';
-
-    const extend = document.createElement('button');
-    extend.className = 'btn btn-small';
-    extend.textContent = 'Продлить';
-    extend.addEventListener('click', () => guard(extend, async () => {
-      const picked = await pickFromList({
-        title: `Продлить доступ: ${guest.name}`,
-        text: 'На сколько добавить времени.',
-        items: accessData.presets.map((p) => ({ id: p.id, label: p.label })),
-        empty: '',
-      });
-      if (!picked) return;
-      accessData = await api('/api/access/extend', { userId: guest.user_id, preset: picked.id, chatId: activeStorageChat() });
-      renderAccessGuests();
-      toast('Доступ продлён');
-    }));
-
-    const kick = document.createElement('button');
-    kick.className = 'btn btn-small btn-danger';
-    kick.textContent = 'Закрыть доступ';
-    kick.addEventListener('click', () => guard(kick, async () => {
-      const ok = await askConfirm({
-        title: `Закрыть доступ: ${guest.name}?`,
-        text: 'Человека уберут из чата. Бана не будет — по новой ссылке он сможет войти снова.',
-        icon: 'door',
-        okText: 'Закрыть доступ',
-        danger: true,
-      });
-      if (!ok) return;
-      accessData = await api('/api/access/kick', { userId: guest.user_id, chatId: activeStorageChat() });
-      renderAccessGuests();
-      toast('Доступ закрыт, человек не забанен');
-    }));
-
-    side.append(extend, kick);
-    row.append(avatar, label, side);
-    box.append(row);
-  }
-}
-
-$('#accessCreate').addEventListener('click', (e) => guard(e.target, async () => {
-  const preset = $('#segAccess input:checked')?.value ?? 'week';
-  const limit = Number($('#segLimit input:checked')?.value ?? 1);
-  const life = Number($('#segLinkLife input:checked')?.value ?? 48);
-
-  const res = await api('/api/access/link', {
-    chatId: activeStorageChat(),
-    name: $('#accessName').value.trim() || undefined,
-    preset,
-    memberLimit: limit || null,
-    linkHours: life || null,
-  });
-
-  accessData = res;
-  $('#accessName').value = '';
-  renderAccessLinks();
-  renderAccessGuests();
-
-  await navigator.clipboard.writeText(res.invite.link).catch(() => {});
-  toast('Ссылка создана и скопирована');
-}));
-
-$('#accessSweep').addEventListener('click', (e) => guard(e.target, async () => {
-  const r = await api('/api/access/sweep', { chatId: activeStorageChat() });
-  accessData = r;
-  renderAccessLinks();
-  renderAccessGuests();
-  toast(r.removed.length ? `Убрано по сроку: ${r.removed.length}` : 'Все сроки в порядке');
-}));
-
 /* ── экран замка ─────────────────────────────────────────────────────────── */
 
 let lockTarget = null;
@@ -3994,6 +2053,7 @@ let lockTarget = null;
 let lockField = null;
 
 function showLock({ name, method, pinLength = 4, canCode, label }) {
+  if (!$('#modal').hidden) closeModal(null);
   lockTarget = { name, method, pinLength, canCode };
   $('#lockscreen').hidden = false;
 
@@ -4086,12 +2146,11 @@ async function switchFromLock(profile, label) {
 
   state = res;
   hideLock();
-  captionSamples = null;
   archiveOffset = 0;
   profileData = null;
   await refresh();
   toast(`Профиль: ${label}`);
-  show('home');
+  show('archive');
 }
 
 function hideLock() {
@@ -4122,10 +2181,9 @@ async function submitUnlock() {
   }
 
   hideLock();
-  captionSamples = null;
   await refresh();
   toast('Добро пожаловать');
-  show('home');
+  show('archive');
 }
 
 $('#lockNewProfile').addEventListener('click', (e) => guard(e.target, async () => {
@@ -4159,172 +2217,113 @@ $('#lockCode').addEventListener('click', (e) => guard(e.target, async () => {
 /* ── база отправленного ──────────────────────────────────────────────────── */
 
 let archiveOffset = 0;
-let archiveTotal = 0;
+let libraryRequest = 0;
 
-function statusBadge(status) {
-  const map = { sent: ['ok', 'в архиве'], failed: ['err', 'ошибка'], skipped: ['warn', 'пропущен'], pending: ['', 'в очереди'] };
-  return map[status] ?? ['', status];
+function openLibraryItem(item) {
+  const url = `/api/archive/file?id=${item.id}`;
+  return openModal({
+    title: item.name,
+    text: humanSize(item.size),
+    okText: '',
+    cancelText: 'Закрыть',
+    build(body) {
+      const image = /\.(jpe?g|png|webp|gif|avif)$/i.test(item.name);
+      const video = /\.(mp4|webm)$/i.test(item.name);
+      if ((image || video) && item.size <= 20 * 1024 * 1024) {
+        const media = document.createElement(image ? 'img' : 'video');
+        media.className = 'library-preview';
+        if (image) media.alt = item.name;
+        else media.controls = true;
+        media.addEventListener('error', () => {
+          const note = document.createElement('p');
+          note.className = 'hint';
+          note.textContent = 'Предпросмотр недоступен. Попробуйте скачать оригинал или открыть файл в Telegram.';
+          media.replaceWith(note);
+        });
+        media.src = `${url}&view=1`;
+        body.append(media);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'btn-row';
+      for (const [link, label] of [[url, 'Скачать оригинал'], [item.link, 'Открыть в Telegram']]) {
+        if (!link) continue;
+        const button = document.createElement('a');
+        button.className = label === 'Скачать оригинал' ? 'btn btn-primary' : 'btn';
+        button.href = link;
+        button.target = '_blank';
+        button.rel = 'noopener';
+        button.textContent = label;
+        actions.append(button);
+      }
+      body.append(actions);
+    },
+  });
 }
 
-/**
- * Значок вида файла вместо картинки. Настоящие миниатюры программа больше
- * не тянет: на страницу их приходило до сотни разом, и Telegram за такой
- * поток запросов сажает бота на flood limit — вместе с отправкой архива.
- * Сам снимок в один щелчок открывается в Telegram по ссылке.
- *
- * Рисуем тем же fileGlyph, что и диск: один язык значков на всю программу.
- */
-function thumbFor(r, big = false) {
-  const glyph = fileGlyph(r.name ?? '', { kind: r.file_type ?? r.kind });
-  glyph.classList.add(big ? 'glyph-lg' : 'glyph-sm');
-  return glyph;
-}
+async function loadArchive({ append = false } = {}) {
+  const sequence = ++libraryRequest;
+  const profile = state?.profile;
+  const chat = state?.settings.chatId;
+  const query = $('#archiveSearch').value.trim();
+  const page = await api('/api/archive/rows', {
+    library: true, status: 'sent', query, offset: append ? archiveOffset : 0, limit: 50,
+  });
+  if (sequence !== libraryRequest || profile !== state?.profile || chat !== state?.settings.chatId) return;
 
-function appendArchiveRows(rows) {
   const box = $('#archiveRows');
-  for (const r of rows) {
+  if (!append) box.replaceChildren();
+  for (const item of page.rows) {
     const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = '<div class="row-label"><b></b><small></small></div><span class="pill"></span>';
-    row.prepend(thumbFor(r));
-
-    const title = row.querySelector('b');
-    if (r.link) {
-      // Ссылка строится из уже сохранённых chat_id и message_id — открывается само сообщение
-      const a = document.createElement('a');
-      a.href = r.link;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.textContent = r.rel_path || r.name;
-      title.append(a);
-    } else {
-      title.textContent = r.rel_path || r.name;
-    }
-    const when = r.taken_at ? new Date(r.taken_at).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
-    row.querySelector('small').textContent =
-      `${when} · ${humanSize(r.size)}${r.message_id ? ` · сообщение ${r.message_id}` : ''}${r.last_error ? ` · ${r.last_error}` : ''}`;
-    const [cls, text] = statusBadge(r.status);
-    const badge = row.querySelector('.pill');
-    badge.className = `pill ${cls}`;
-    badge.textContent = text;
-
-    if (r.link) {
-      const open = document.createElement('a');
-      open.className = 'tg-link';
-      open.href = r.link;
-      open.target = '_blank';
-      open.rel = 'noopener';
-      open.textContent = 'открыть ↗';
-      row.append(open);
-    }
+    row.className = 'row task-row';
+    row.innerHTML = '<div class="row-label"><b></b><small></small></div>';
+    row.querySelector('b').textContent = item.name;
+    const date = item.taken_at ? new Date(item.taken_at).toLocaleDateString('ru-RU') + ' · ' : '';
+    row.querySelector('small').textContent = date + humanSize(item.size);
+    const open = document.createElement('button');
+    open.className = 'btn';
+    open.textContent = 'Открыть';
+    open.setAttribute('aria-label', `Открыть ${item.name}`);
+    open.addEventListener('click', () => openLibraryItem(item));
+    row.append(open);
     box.append(row);
   }
-  archiveOffset += rows.length;
-  updateArchiveFooter();
+
+  archiveOffset = page.offset + page.rows.length;
+  $('#libraryPending').hidden = !page.pending;
+  $('#libraryTools').hidden = !query && !page.total;
+  $('#openExistingLibrary').textContent = page.total ? 'Скачать медиатеку' : 'Открыть существующую медиатеку';
+  $('#archiveMoreRow').hidden = !page.total;
+  $('#archiveMore').hidden = archiveOffset >= page.total;
+  $('#archiveCounter').textContent = `${archiveOffset} из ${page.total}`;
+  $('#libraryHint').textContent = query
+    ? (page.total ? `Найдено файлов: ${page.total}` : 'По этому имени ничего не найдено.')
+    : page.total
+      ? `В медиатеке файлов: ${page.total}. Чтобы посмотреть снимок, нажмите «Открыть».`
+      : 'Здесь будут ваши фото и видео. Добавьте папку или откройте медиатеку, которую уже сохранили в Telegram.';
 }
 
-function updateArchiveFooter() {
-  const more = archiveOffset < archiveTotal;
-  $('#archiveMoreRow').hidden = archiveTotal === 0;
-  $('#archiveMore').hidden = !more;
-  $('#archiveCounter').textContent = archiveTotal
-    ? `Показано ${archiveOffset} из ${archiveTotal}`
-    : '';
+async function loadRestoreCount() {
+  const result = await api('/api/archive/library');
+  restoreArchiveCount = result.count;
+  renderRestore(lastJob ?? {});
 }
 
-function archiveFilter() {
-  return {
-    query: $('#archiveSearch')?.value.trim() ?? '',
-    status: $('#segArchiveStatus input:checked')?.value ?? '',
-  };
-}
-
-async function loadMoreArchive() {
-  const page = await api('/api/archive/rows', { offset: archiveOffset, limit: 100, ...archiveFilter() });
-  archiveTotal = page.total;
-  appendArchiveRows(page.rows);
-}
-
-/** Перезапрашивает список с нуля — при поиске и смене фильтра. */
-async function reloadArchiveRows() {
-  const { query, status } = archiveFilter();
-  const page = await api('/api/archive/rows', { offset: 0, limit: 100, query, status });
-
-  const box = $('#archiveRows');
-  box.innerHTML = '';
-  archiveOffset = 0;
-  archiveTotal = page.total;
-
-  if (!page.rows.length) {
-    box.innerHTML = '<div class="row"><div class="row-label"><b>Ничего не нашлось</b><small>Попробуйте другое слово или уберите фильтр</small></div></div>';
-    updateArchiveFooter();
+$('#syncLibrary').addEventListener('click', (e) => guard(e.currentTarget, async () => {
+  const result = await api('/api/archive/sync', {});
+  if (result.pinned) {
+    await loadArchive();
+    toast('Медиатека синхронизирована');
   } else {
-    appendArchiveRows(page.rows);
+    $('#libraryPendingText').textContent = 'Дайте боту право закреплять сообщения и повторите синхронизацию.';
   }
-
-  $('#archiveRowsTitle').textContent = query || status
-    ? `Найдено записей: ${archiveTotal}`
-    : `Что внутри · всего записей ${archiveTotal}`;
-}
+}));
 
 let searchTimer = null;
 $('#archiveSearch').addEventListener('input', () => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => guard(null, reloadArchiveRows), 300);
+  searchTimer = setTimeout(() => guard(null, loadArchive), 300);
 });
-$$('#segArchiveStatus input').forEach((i) =>
-  i.addEventListener('change', () => guard(null, reloadArchiveRows)));
-
-async function loadArchive() {
-  const a = await api('/api/archive').catch((err) => {
-    toast(err.message, true);
-    return null;
-  });
-  if (!a) return;
-
-  restoreArchiveCount = a.restoreCount;
-  renderRestore(lastJob ?? {});
-  const sent = a.byStatus.find((r) => r.status === 'sent');
-  const failed = a.byStatus.find((r) => r.status === 'failed');
-  const empty = !a.total.n;
-
-  $('#archiveNumbers').innerHTML = empty
-    ? '<div class="stat wide"><b>Пусто</b><small>Ещё ничего не отправлено — база создана, но записей в ней нет</small></div>'
-    : `
-      <div class="stat"><b>${sent?.n ?? 0}</b><small>файлов в архиве</small></div>
-      <div class="stat"><b>${humanSize(sent?.bytes ?? 0)}</b><small>общий объём</small></div>
-      <div class="stat"><b>${a.fileIds?.with_file_id ?? 0}</b><small>можно переслать мгновенно</small></div>
-      <div class="stat"><b>${a.byYear.length}</b><small>${a.byYear.length ? `лет: ${a.byYear.map((y) => y.year).join(', ')}` : 'лет в архиве'}</small></div>`;
-
-  const rows = $('#archiveRows');
-  rows.innerHTML = '';
-  archiveOffset = 0;
-  archiveTotal = a.page?.total ?? 0;
-
-  if (empty) {
-    rows.innerHTML = '<div class="row"><div class="row-label"><b>Записей нет</b><small>Как только отправите первый файл, он появится здесь</small></div></div>';
-    $('#archiveRowsTitle').textContent = 'Что внутри';
-    updateArchiveFooter();
-  } else {
-    $('#archiveRowsTitle').textContent = `Что внутри · всего записей ${archiveTotal}`;
-    if (failed?.n) {
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.innerHTML = '<div class="row-label"><b></b><small>Можно попробовать ещё раз кнопкой «Повторить отправку»</small></div>';
-      row.querySelector('b').textContent = `С ошибкой: ${failed.n}`;
-      rows.append(row);
-    }
-    // Первая сотня приехала вместе со сводкой, остальное — по кнопке
-    appendArchiveRows(a.page?.rows ?? []);
-  }
-
-  $('#dbPath').textContent = a.path;
-  $('#dbMeta').textContent = `${humanSize(a.fileSize)} · ${a.driver}${a.topics.length ? ` · топиков: ${a.topics.length}` : ''}`;
-}
-
-$('#archiveMore').addEventListener('click', (e) => guard(e.target, loadMoreArchive));
-
-$('#refreshArchive').addEventListener('click', (e) => guard(e.target, loadArchive));
+$('#archiveMore').addEventListener('click', (e) => guard(e.currentTarget, () => loadArchive({ append: true })));
 
 /* ── загрузка с телефона или диска ───────────────────────────────────────── */
 
@@ -4415,41 +2414,46 @@ const logTime = (ms) => new Date(ms).toLocaleTimeString('ru-RU', { hour12: false
 
 function renderJob(job) {
   const running = job.running;
-  const originals = !$('#usePhotoSettings').checked;
   const hasScan = job.finished === 'scan' && !job.problem && job.summary?.count > 0;
-  const scanReady = originals ? Boolean(job.preview && (hasScan || job.finished === 'send')) : hasScan;
+  const scanReady = Boolean(job.preview && (hasScan || job.finished === 'send'));
   const sendResult = job.finished === 'send' ? job.result : null;
   const settings = state?.settings ?? {};
-  const canSend = Boolean(settings.chatId && (settings.botTokenSet || settings.sessionSet));
+  const canSend = Boolean(settings.chatId && settings.botTokenSet);
   const destination = settings.chats?.[String(settings.chatId)]?.title || settings.chatId;
   $('#backupDestination').textContent = destination ? `Чат назначения: ${destination}` : 'Чат назначения ещё не выбран.';
   const repeat = Boolean(sendResult && (sendResult.failed || sendResult.skipped || sendResult.processed < sendResult.total));
-  const showSend = !running && canSend && (scanReady || (!originals && repeat));
-  $('#usePhotoSettings').disabled = Boolean(running);
-  $('#backupBot').hidden = Boolean(running || !paths.length || settings.botTokenSet || settings.sessionSet);
+  const showSend = !running && canSend && scanReady;
+  $('#backupBot').hidden = Boolean(running || !paths.length || settings.botTokenSet);
   $('#backupChat').hidden = Boolean(running || !paths.length || settings.chatId || !$('#backupBot').hidden);
   $('#doScan').classList.toggle('btn-primary', !showSend || !repeat);
-  $('#doScan').hidden = Boolean(showSend && !sendResult);
-  $('#doScan').disabled = Boolean(running || !paths.length);
+  $('#doScan').hidden = !canSend || !paths.length || Boolean(showSend && !sendResult);
+  $('#doScan').disabled = Boolean(running);
   $('#doSend').hidden = !showSend || Boolean(sendResult && !repeat);
-  $('#doSend').textContent = repeat ? 'Повторить отправку' : originals ? 'Сохранить оригиналы' : 'Отправить в Telegram';
+  $('#doSend').textContent = repeat ? 'Повторить отправку' : 'Загрузить оригиналы';
   $('#goRestore').hidden = !sendResult || !(sendResult.sent || sendResult.duplicates);
-  $('#backupIndex').hidden = $('#goRestore').hidden || !state?.settings.botTokenSet;
+  const catalog = job.finished === 'send' ? job.catalog : null;
+  $('#backupIndex').hidden = !catalog;
+  $('#saveBackupIndex').hidden = Boolean(catalog?.pinned);
+  if (catalog) {
+    $('#backupIndexResult').textContent = catalog.pinned
+      ? 'Медиатека синхронизирована с Telegram.'
+      : catalog.problem
+        ? `Файлы загружены, но медиатека ещё не синхронизирована: ${catalog.problem}`
+        : 'Файлы загружены. Разрешите боту закреплять сообщения в чате и повторите синхронизацию.';
+  }
   let instructions = 'Проверьте папки, чтобы увидеть количество файлов и общий объём.';
   if (running && job.mode !== 'restore') {
     instructions = 'Идёт обработка файлов. Ниже появится результат.';
   } else if (!paths.length) {
     instructions = 'Добавьте папку с фото и видео.';
   } else if (sendResult) {
-    instructions = 'После первой отправки сохраните список для восстановления на другом компьютере.';
+    instructions = 'Проверьте результат загрузки.';
   } else if (job.finished === 'scan' && !job.problem && job.summary?.count === 0) {
     instructions = 'В выбранных папках нет фото и видео. Выберите другие папки или проверьте диск.';
   } else if (!canSend) {
-    instructions = 'Для отправки подключите Telegram и выберите чат для копии.';
+    instructions = settings.botTokenSet ? 'Выберите приватный чат для хранения фото.' : 'Подключите бота Telegram, чтобы загружать фото.';
   } else if (showSend) {
-    instructions = originals
-      ? 'Оригиналы будут загружены в указанный чат без сжатия.'
-      : 'Проверьте сводку и начните отправку.';
+    instructions = 'Оригиналы будут загружены без сжатия.';
   }
   $('#backupNext').textContent = instructions;
   $('#backupResult').hidden = !sendResult;
@@ -4459,7 +2463,7 @@ function renderJob(job) {
     $('#backupResult').textContent = sendResult.stopped ? `Отправка остановлена. ${counts}` : counts;
   }
   renderRestore(job);
-  $('#doStop').hidden = !(running && job.mode === 'send');
+  $('#doStop').hidden = !(running && job.mode === 'send' && job.send?.running);
   renderLog(job.lines ?? []);
 
   const s = job.send ?? {};
@@ -4534,24 +2538,20 @@ function startPolling() {
 }
 
 $('#doScan').addEventListener('click', (e) => guard(e.target, async () => {
-  await api('/api/scan', { originals: !$('#usePhotoSettings').checked });
+  await api('/api/scan', { originals: true });
   toast('Считаю файлы — это может занять пару минут');
   startPolling();
 }));
 
 $('#doSend').addEventListener('click', (e) => guard(e.target, async () => {
-  await api('/api/send', { originals: !$('#usePhotoSettings').checked, preview: lastJob?.preview });
+  await api('/api/send', { cloud: true, preview: lastJob?.preview });
   toast('Отправка началась. Можно закрыть вкладку — программа продолжит');
   startPolling();
 }));
 
-$('#usePhotoSettings').addEventListener('change', () => {
-  lastJob = null;
-  renderJob({});
-});
-
 $('#saveBackupIndex').addEventListener('click', (e) => guard(e.currentTarget, async () => {
-  const { rows, pinned, messageId } = await api('/api/sync/publish', { storage: 'photos' });
+  const { rows, pinned, messageId } = await api('/api/archive/sync', {});
+  $('#saveBackupIndex').hidden = pinned;
   $('#backupIndexResult').textContent = pinned
     ? `Список сохранён и закреплён. Файлов в списке: ${rows}.`
     : `Список сохранён в сообщении №${messageId}. Закрепите его в чате, чтобы программа могла найти его автоматически.`;
@@ -4563,8 +2563,9 @@ async function loadBackupIndex(messageId) {
   status.textContent = 'Ищем список файлов в Telegram…';
   try {
     const { total } = await api('/api/sync/pull', { storage: 'photos', messageId });
-    await loadArchive();
-    status.textContent = total ? `В копии файлов: ${total}.` : 'В списке нет файлов для восстановления.';
+    await loadRestoreCount();
+    status.textContent = total ? `В медиатеке файлов: ${total}.` : 'В медиатеке пока нет файлов.';
+    if (total) show('archive');
   } catch (err) {
     status.textContent = err.message;
     $('#restoreByMessage').open = true;
@@ -4580,7 +2581,7 @@ async function chooseRestoreChat() {
   if (!picked) return;
   await api('/api/settings', { TELEGRAM_CHAT_ID: picked.id });
   await refresh();
-  await loadArchive();
+  await loadBackupIndex();
 }
 
 $('#restoreBot').addEventListener('click', () => openSetup('bot', 'restore'));
@@ -4607,31 +2608,7 @@ $('#doStop').addEventListener('click', (e) => guard(e.target, async () => {
   toast('Остановлюсь после текущего файла');
 }));
 
-$('#doCleanup').addEventListener('click', (e) => guard(e.target, async () => {
-  const r = await api('/api/cleanup', { apply: false });
-  if (!r.found) {
-    $('#cleanupText').textContent = 'Лишних видео нет — всё аккуратно';
-    toast('Дублей не нашлось');
-    return;
-  }
-  $('#cleanupText').textContent = `Нашлось лишних видео: ${r.found}. ${r.items.slice(0, 2).join('; ')}`;
-  const ok = await askConfirm({
-    title: 'Убрать лишние видео?',
-    text: `Найдено ${r.found} видео Live Photo, которые ушли отдельными сообщениями. Их сообщения будут удалены из группы, сами файлы на диске останутся.`,
-    icon: 'videoX',
-    okText: 'Удалить',
-    danger: true,
-  });
-  if (ok) {
-    const applied = await api('/api/cleanup', { apply: true });
-    $('#cleanupText').textContent = `Удалено: ${applied.deleted}`;
-    toast(`Удалено сообщений: ${applied.deleted}`);
-  }
-}));
-
 /* ── старт ───────────────────────────────────────────────────────────────── */
-
-renderAppNav();
 
 refresh()
   .then(async () => {
@@ -4640,7 +2617,7 @@ refresh()
       showLock({ name: state.profile, method: me?.lock ?? 'pin', pinLength: me?.pinLength ?? 4, canCode: true, label: me?.displayName });
       return null;
     }
-    show('home');
+    show('archive');
     return api('/api/job').then((j) => { lastJob = j; renderJob(j); if (j.running) startPolling(); }).catch(() => {});
   })
   .catch((err) => toast(err.message, true));
