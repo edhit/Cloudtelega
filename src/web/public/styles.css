@@ -489,6 +489,7 @@ body.with-bulk .toast { bottom: 92px; }
 
 details summary::-webkit-details-marker { color: var(--accent); }
 details[open] summary { margin-bottom: 4px; }
+#scanFileList, #restoreIssueList, #restoreStatus { overflow-wrap: anywhere; }
 a { color: var(--accent); }
 
 /* ── профиль ─────────────────────────────────────────────────────────────── */
@@ -1313,3 +1314,31 @@ a { color: var(--accent); }
 }
 :root[data-theme='dark'] .file-card,
 :root[data-theme='dark'] .app-tile { box-shadow: inset 0 0 0 1px var(--sep); }
+
+.workflow-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  gap: 16px;
+  margin: 24px 0;
+}
+.workflow-card {
+  padding: clamp(16px, 4vw, 28px);
+  border: 1px solid var(--sep);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.workflow-choices .workflow-card { display: flex; flex-direction: column; align-items: flex-start; }
+.workflow-card :is(h1, h2) { margin-top: 0; }
+.workflow-choices p { margin: 0 0 20px; color: var(--text-2); }
+.workflow-choices .btn { margin-top: auto; }
+.restore-workflow { margin-bottom: 26px; }
+.restore-workflow .btn-row { margin-top: 12px; }
+.restore-workflow details { margin-top: 12px; }
+.restore-workflow summary { cursor: pointer; }
+.workflow-steps { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 0; list-style: none; color: var(--text-2); }
+.workflow-steps li[aria-current="step"] {
+  color: var(--text);
+  font-weight: 650;
+  border-bottom: 2px solid var(--accent);
+}

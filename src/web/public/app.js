@@ -444,7 +444,7 @@ const SETUP = [
   {
     pane: 'account',
     title: 'Вход в аккаунт',
-    about: 'Нужен только для файлов больше 50 МБ',
+    about: 'Нужен для больших файлов и скачивания вложений, которые бот не может скачать',
     go: 'Войти',
     optional: true,
     done: () => Boolean(state?.settings.sessionSet),
@@ -462,12 +462,13 @@ const nextStep = () => SETUP.find((step) => !step.done());
 function stepLinks(panes) {
   const row = $('#stepNext');
   const here = SETUP.findIndex((step) => panes.includes(step.pane));
-  const next = here < 0 ? null : SETUP.slice(here + 1).find((step) => !step.done());
+  const next = here < 0 ? null
+    : SETUP.find((step) => !step.done() && !step.optional) ?? { pane: 'finish', title: 'Создать копию' };
 
   // Зовём дальше только когда с этим шагом покончено: торопить человека
   // с недоделанного шага — значит гонять его туда-обратно
   const ready = here >= 0 && SETUP[here].done();
-  row.hidden = !next || !ready || !SETUP.some((step) => !step.done() && !step.optional);
+  row.hidden = !next || !ready || panes.includes('finish');
   if (row.hidden) return;
 
   // «Настройки» — это настройки чего? Если шаг в другом разделе, называем его
@@ -481,6 +482,8 @@ function stepLinks(panes) {
 }
 
 function show(pane) {
+  if (pane !== 'bot') connectingRestoreBot = false;
+  $('#restoreBotHint').hidden = !connectingRestoreBot;
   // Пункт меню может указывать на раздел, а не на страницу: у раздела своей
   // страницы нет, открываем его первую вкладку
   const section = SECTIONS.find((sec) => sec.id === pane && !document.getElementById(`pane-${pane}`));
@@ -564,8 +567,8 @@ const APPS = [
      * это один разговор, а не два.
      */
     tabs: [
-      { panes: ['archive'], label: 'Снимки' },
-      { panes: ['folders', 'finish'], label: 'Загрузить' },
+      { panes: ['archive'], label: 'Снимки и восстановление' },
+      { panes: ['folders', 'finish'], label: 'Создать копию' },
       { panes: ['access'], label: 'Доступ' },
       { panes: ['chat', 'prefs', 'sync'], label: 'Настройки' },
     ],
@@ -1180,7 +1183,13 @@ async function deleteProfileFlow(name, label) {
 /* ── состояние ───────────────────────────────────────────────────────────── */
 
 async function refresh() {
+  const previous = state;
   state = await api('/api/state');
+  if (previous?.profile !== state.profile || previous?.settings.chatId !== state.settings.chatId) {
+    restoreArchiveCount = null;
+    $('#restoreStatus').hidden = true;
+    $('#backupIndexResult').textContent = '';
+  }
   const s = state.settings;
   renderProfiles();
 
@@ -1207,6 +1216,8 @@ async function refresh() {
   renderVersion();
   paths = [...s.scanPaths];
   renderPaths();
+  lastJob = state.job;
+  renderJob(lastJob ?? {});
 
   renderChatChip();
 
@@ -1273,6 +1284,7 @@ $('#saveBot').addEventListener('click', (e) => guard(e.target, async () => {
     toast(`Бот @${checks.bot.username} на связи`);
     $('#botToken').value = '';
     await refresh();
+    if (connectingRestoreBot) show('archive');
   } else {
     pill($('#botStatus'), 'err', 'токен не подошёл');
     throw new Error(checks.bot?.problem ?? 'Telegram не принял этот токен — скопируйте его целиком');
@@ -1489,11 +1501,12 @@ function renderPaths() {
   }
 }
 
-function addPath(p) {
-  if (!paths.includes(p)) paths.push(p);
+async function addPath(p) {
+  if (paths.includes(p)) return;
+  paths.push(p);
   renderPaths();
+  await savePaths();
   toast(`Добавлено: ${p}`);
-  guard(null, savePaths);
 }
 
 /**
@@ -1562,11 +1575,10 @@ async function loadDevices({ say = false } = {}) {
       glyph: deviceGlyph(kind.tint, kind.art),
       title: m.path.split('/').filter(Boolean).at(-1) || m.path,
       sub: `${m.path} · ${kind.what}`,
-      onPick: () => {
-        addPath(m.dcimPath ?? m.path);
+      onPick: async () => {
+        await addPath(m.dcimPath ?? m.path);
         // На Android снимки из мессенджеров и скриншоты лежат вне DCIM
-        for (const extra of m.extraPaths ?? []) addPath(extra);
-        toast('Папка добавлена');
+        for (const extra of m.extraPaths ?? []) await addPath(extra);
       },
     }));
   }
@@ -1755,7 +1767,7 @@ $('#findDisks').addEventListener('click', (e) => guard(e.target, () => loadDevic
  * взять эту папку. Раньше обзор разворачивался прямо в странице и терялся
  * среди всего остального.
  */
-async function browseFolders() {
+async function pickDirectory({ restore = false } = {}) {
   let here = null;
 
   for (;;) {
@@ -1767,8 +1779,8 @@ async function browseFolders() {
       items: [
         {
           id: '__pick__',
-          label: 'Взять эту папку',
-          sub: data.dirs.length
+          label: restore ? 'Скачать в эту папку' : 'Взять эту папку',
+          sub: restore ? 'Оригиналы будут сохранены здесь' : data.dirs.length
             ? `Внутри ${data.dirs.length} ${plural(data.dirs.length, 'папка', 'папки', 'папок')} — их обойдём тоже`
             : 'Вложенных папок нет',
           art: '<path d="M11 3.6v10.8"/><path d="m6.8 10.2 4.2 4.2 4.2-4.2"/><path d="M4.4 16.4v1.2a1.6 1.6 0 0 0 1.6 1.6h10a1.6 1.6 0 0 0 1.6-1.6v-1.2"/>',
@@ -1793,20 +1805,27 @@ async function browseFolders() {
     });
 
     if (!picked) return;
-    if (picked.id === '__pick__') {
-      addPath(data.path);
-      toast(`Папка добавлена: ${data.path.split('/').filter(Boolean).at(-1) || data.path}`);
-      return;
-    }
+    if (picked.id === '__pick__') return data.path;
     here = picked.id === '__up__' ? data.parent : picked.id;
   }
 }
 
-$('#addPath').addEventListener('click', (e) => guard(e.target.closest('button'), browseFolders));
+$('#addPath').addEventListener('click', (e) => guard(e.target.closest('button'), async () => {
+  const directory = await pickDirectory();
+  if (directory) await addPath(directory);
+}));
 
 /** Папки сохраняются сразу — отдельной кнопки «Сохранить» нет. */
 async function savePaths() {
-  await api('/api/settings', { SCAN_PATHS: paths.join(',') });
+  lastJob = null;
+  renderJob({});
+  try {
+    state = await api('/api/settings', { SCAN_PATHS: paths.join(',') });
+  } catch (err) {
+    await refresh();
+    throw err;
+  }
+  renderJob({});
   pill($('#pathStatus'), paths.length ? 'ok' : '', paths.length ? `сохранено, папок: ${paths.length}` : 'папки не выбраны');
 }
 
@@ -3699,7 +3718,7 @@ async function pickStorageChat({ title, text, busyChatId, currentChatId, createL
   });
 
   const items = [
-    { id: '__new__', label: createLabel, sub: createSub, art: CREATE_ART },
+    ...(createLabel ? [{ id: '__new__', label: createLabel, sub: createSub, art: CREATE_ART }] : []),
     ...free.map((chat) => ({
       id: chat.id,
       label: chat.title,
@@ -4364,6 +4383,8 @@ async function loadArchive() {
   });
   if (!a) return;
 
+  restoreArchiveCount = a.restoreCount;
+  renderRestore(lastJob ?? {});
   const sent = a.byStatus.find((r) => r.status === 'sent');
   const failed = a.byStatus.find((r) => r.status === 'failed');
   const empty = !a.total.n;
@@ -4390,7 +4411,7 @@ async function loadArchive() {
     if (failed?.n) {
       const row = document.createElement('div');
       row.className = 'row';
-      row.innerHTML = '<div class="row-label"><b></b><small>Можно попробовать ещё раз кнопкой «Отправить всё»</small></div>';
+      row.innerHTML = '<div class="row-label"><b></b><small>Можно попробовать ещё раз кнопкой «Повторить отправку»</small></div>';
       row.querySelector('b').textContent = `С ошибкой: ${failed.n}`;
       rows.append(row);
     }
@@ -4408,6 +4429,58 @@ $('#refreshArchive').addEventListener('click', (e) => guard(e.target, loadArchiv
 
 /* ── загрузка с телефона или диска ───────────────────────────────────────── */
 
+let restoreArchiveCount = null;
+let connectingRestoreBot = false;
+
+function renderRestore(job) {
+  const settings = state?.settings ?? {};
+  const configured = Boolean(settings.chatId);
+  const hasFiles = restoreArchiveCount > 0;
+  const needsBot = !settings.botTokenSet && (!configured || !hasFiles);
+  const active = job.mode === 'restore' || job.finished === 'restore';
+  const result = active ? job.result : null;
+  const step = !configured || needsBot ? 'restoreStepChat' : hasFiles ? 'restoreStepDownload' : 'restoreStepFind';
+  for (const item of $$('.workflow-steps li')) {
+    if (item.id === step) item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  }
+
+  $('#restoreBot').hidden = !needsBot;
+  $('#restoreChat').hidden = configured || needsBot;
+  $('#restoreFiles').hidden = !configured || !hasFiles;
+  $('#restoreFolderHint').hidden = $('#restoreFiles').hidden;
+  $('#loadBackupIndex').hidden = !configured || hasFiles || needsBot;
+  $('#restoreByMessage').hidden = !configured;
+  for (const id of ['restoreFiles', 'loadBackupIndex', 'loadBackupMessage', 'restoreSearchAgain', 'restoreChangeChat']) {
+    $('#' + id).disabled = Boolean(job.running);
+  }
+
+  const chatName = settings.chats?.[String(settings.chatId)]?.title || settings.chatTitle || settings.chatId;
+  let hint = 'Выберите чат Telegram, в котором раньше сохранили копию.';
+  if (needsBot) {
+    hint = 'Подключите того же бота, через которого создавали копию.';
+  } else if (configured && hasFiles) {
+    hint = `Копия найдена в чате «${chatName}». Выберите папку для скачивания.`;
+  } else if (configured) {
+    hint = `Поищем список файлов в чате «${chatName}».`;
+  }
+  $('#restoreHint').textContent = hint;
+  const status = $('#restoreStatus');
+  if (active) {
+    status.hidden = false;
+    status.textContent = job.problem ?? (result
+      ? `${job.running ? 'Скачиваем файлы. ' : ''}Восстановлено: ${result.restored} из ${result.total}. Уже были в папке: ${result.existing}. Ошибки: ${result.failed}. Папка: ${result.destination}`
+      : 'Готовим восстановление…');
+  }
+  const issues = active ? (job.lines ?? []).filter((line) => line.level === 'error') : [];
+  $('#restoreIssues').hidden = !issues.length;
+  $('#restoreIssueList').replaceChildren(...issues.map(({ text }) => {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+  }));
+}
+
 async function runChecks() {
   try {
     await refresh();
@@ -4418,7 +4491,11 @@ async function runChecks() {
     else { pill($('#sumBot'), 'err', 'нет'); $('#sumBotText').textContent = c.bot?.problem ?? 'токен не задан'; }
 
     if (c.chat?.ok) { pill($('#sumChat'), 'ok', 'готов'); $('#sumChatText').textContent = `${c.chat.title}${c.chat.isForum ? ' · с темами' : ''}`; }
-    else { pill($('#sumChat'), 'err', 'нет'); $('#sumChatText').textContent = c.chat?.problem ?? 'канал не выбран'; }
+    else {
+      pill($('#sumChat'), s.chatId ? 'warn' : 'err', s.chatId ? 'не проверен' : 'нет');
+      const title = s.chats?.[String(s.chatId)]?.title || s.chatTitle || s.chatId;
+      $('#sumChatText').textContent = s.chatId ? [title, c.chat?.problem].filter(Boolean).join(' · ') : 'Чат не выбран';
+    }
 
     if (c.account?.ok) { pill($('#sumAcc'), 'ok', 'готов'); $('#sumAccText').textContent = c.account.name || c.account.username || 'подключён'; }
     else { pill($('#sumAcc'), 'warn', 'нет'); $('#sumAccText').textContent = 'файлы больше 50 МБ отправляться не будут'; }
@@ -4472,42 +4549,96 @@ const logTime = (ms) => new Date(ms).toLocaleTimeString('ru-RU', { hour12: false
 
 function renderJob(job) {
   const running = job.running;
+  const originals = !$('#usePhotoSettings').checked;
+  const hasScan = job.finished === 'scan' && !job.problem && job.summary?.count > 0;
+  const scanReady = originals ? Boolean(job.preview && (hasScan || job.finished === 'send')) : hasScan;
+  const sendResult = job.finished === 'send' ? job.result : null;
+  const canSend = Boolean(state?.settings.chatId && (state.settings.botTokenSet || state.settings.sessionSet));
+  const repeat = Boolean(sendResult && (sendResult.failed || sendResult.skipped || sendResult.processed < sendResult.total));
+  const showSend = !running && canSend && (scanReady || (!originals && repeat));
+  $('#usePhotoSettings').disabled = Boolean(running);
+  $('#backupBot').hidden = Boolean(running || state?.settings.botTokenSet || state?.settings.sessionSet);
+  $('#backupChat').hidden = Boolean(running || state?.settings.chatId || !$('#backupBot').hidden);
+  $('#doScan').classList.toggle('btn-primary', !showSend || !repeat);
+  $('#doScan').hidden = Boolean(showSend && !sendResult);
+  $('#doScan').disabled = Boolean(running || !paths.length);
+  $('#doSend').hidden = !showSend || Boolean(sendResult && !repeat);
+  $('#doSend').textContent = repeat ? 'Повторить отправку' : originals ? 'Сохранить оригиналы' : 'Отправить в Telegram';
+  $('#goRestore').hidden = !sendResult || !(sendResult.sent || sendResult.duplicates);
+  $('#backupIndex').hidden = $('#goRestore').hidden || !state?.settings.botTokenSet;
+  let instructions = 'Проверьте папки, чтобы увидеть количество файлов и общий объём.';
+  if (running && job.mode !== 'restore') {
+    instructions = 'Идёт обработка файлов. Ниже появится результат.';
+  } else if (!paths.length) {
+    instructions = 'Добавьте папку с фото и видео.';
+  } else if (sendResult) {
+    instructions = 'После первой отправки сохраните список для восстановления на другом компьютере.';
+  } else if (job.finished === 'scan' && !job.problem && job.summary?.count === 0) {
+    instructions = 'В выбранных папках нет фото и видео. Выберите другие папки или проверьте диск.';
+  } else if (!canSend) {
+    instructions = 'Для отправки подключите Telegram и выберите чат для копии.';
+  } else if (showSend) {
+    instructions = originals
+      ? 'Оригиналы будут загружены в указанный чат без сжатия.'
+      : 'Проверьте сводку и начните отправку.';
+  }
+  $('#backupNext').textContent = instructions;
+  $('#backupResult').hidden = !sendResult;
+  if (sendResult) {
+    const remaining = sendResult.total - sendResult.processed;
+    const counts = `Сохранено: ${sendResult.sent}. Уже были в архиве: ${sendResult.duplicates}. Пропущено: ${sendResult.skipped ?? 0}. Ошибки: ${sendResult.failed}. Не обработано: ${remaining}.`;
+    $('#backupResult').textContent = sendResult.stopped ? `Отправка остановлена. ${counts}` : counts;
+  }
+  renderRestore(job);
   $('#doStop').hidden = !(running && job.mode === 'send');
   renderLog(job.lines ?? []);
 
   const s = job.send ?? {};
-  if (job.mode === 'send' && s.total) {
-    $('#progressWrap').hidden = false;
+  const sending = job.mode === 'send' && s.running && s.total;
+  $('#progressWrap').hidden = !sending;
+  if (sending) {
     $('#progressBar').style.width = `${Math.round((s.processed / s.total) * 100)}%`;
-  } else if (!running) {
-    $('#progressWrap').hidden = true;
   }
 
+  $('#scanResult').hidden = !job.summary;
   if (job.summary) {
     const b = job.summary;
     $('#scanResult').hidden = false;
     $('#scanResult').innerHTML = `
-      <div class="stat"><b>${b.count}</b><small>файлов к отправке</small></div>
+      <div class="stat"><b>${b.count}</b><small>найдено файлов</small></div>
       <div class="stat"><b>${humanSize(b.bytes)}</b><small>общий объём</small></div>
       <div class="stat"><b>${b.photos} / ${b.videos}</b><small>фото / видео</small></div>
-      <div class="stat"><b>${b.livePhotos ?? 0}</b><small>Live Photo</small></div>` +
+      <div class="stat"><b>${b.big ?? 0}</b><small>крупнее 50 МБ</small></div>` +
       // Нечитаемое прячем, когда его нет, и показываем красным, когда есть
       (b.unreadable
         ? `<div class="stat wide bad"><b>${b.unreadable}</b><small>не прочиталось с диска — в архив не попадут, подробности в логе</small></div>`
         : '');
   }
 
+  const sample = job.summary?.sample ?? [];
+  $('#scanFiles').hidden = !sample.length;
+  if (sample.length) {
+    $('#scanFilesLabel').textContent = sample.length < job.summary.count
+      ? `Первые ${sample.length} из ${job.summary.count} файлов`
+      : 'Найденные файлы';
+    $('#scanFileList').replaceChildren(...sample.map((name) => {
+      const item = document.createElement('li');
+      item.textContent = name;
+      return item;
+    }));
+  }
+
   // Ошибка целиком остаётся на виду: тост исчезает, а разбираться надо по ней
-  $('#jobError').hidden = !job.problem;
+  $('#jobError').hidden = !job.problem || job.finished === 'restore';
   if (job.problem) $('#jobErrorText').textContent = job.problem;
 
   if (!running && poller) {
     clearInterval(poller);
     poller = null;
-    const failed = job.send?.failed ?? 0;
+    const failed = sendResult?.failed ?? 0;
     if (job.problem) toast('Не получилось — подробности ниже', true);
     else if (failed) toast(`Отправка закончена, но ${failed} не ушло — причина в логе`, true);
-    else if (job.finished === 'send') toast('Отправка завершена');
+    else if (job.finished === 'send') toast(sendResult?.stopped ? 'Отправка остановлена' : 'Результат отправки готов');
     else if (job.finished === 'scan') toast('Готово — смотрите, что нашлось');
   }
 }
@@ -4534,14 +4665,74 @@ function startPolling() {
 }
 
 $('#doScan').addEventListener('click', (e) => guard(e.target, async () => {
-  await api('/api/scan', {});
+  await api('/api/scan', { originals: !$('#usePhotoSettings').checked });
   toast('Считаю файлы — это может занять пару минут');
   startPolling();
 }));
 
 $('#doSend').addEventListener('click', (e) => guard(e.target, async () => {
-  await api('/api/send', {});
+  await api('/api/send', { originals: !$('#usePhotoSettings').checked, preview: lastJob?.preview });
   toast('Отправка началась. Можно закрыть вкладку — программа продолжит');
+  startPolling();
+}));
+
+$('#usePhotoSettings').addEventListener('change', () => {
+  lastJob = null;
+  renderJob({});
+});
+
+$('#saveBackupIndex').addEventListener('click', (e) => guard(e.currentTarget, async () => {
+  const { rows, pinned, messageId } = await api('/api/sync/publish', { storage: 'photos' });
+  $('#backupIndexResult').textContent = pinned
+    ? `Список сохранён и закреплён. Файлов в списке: ${rows}.`
+    : `Список сохранён в сообщении №${messageId}. Закрепите его в чате, чтобы программа могла найти его автоматически.`;
+}));
+
+async function loadBackupIndex(messageId) {
+  const status = $('#restoreStatus');
+  status.hidden = false;
+  status.textContent = 'Ищем список файлов в Telegram…';
+  try {
+    const { total } = await api('/api/sync/pull', { storage: 'photos', messageId });
+    await loadArchive();
+    status.textContent = total ? `В копии файлов: ${total}.` : 'В списке нет файлов для восстановления.';
+  } catch (err) {
+    status.textContent = err.message;
+    $('#restoreByMessage').open = true;
+  }
+}
+
+async function chooseRestoreChat() {
+  const picked = await pickStorageChat({
+    title: 'Где хранится копия',
+    text: 'Выберите чат, в который раньше отправляли фото и видео.',
+    currentChatId: state?.settings.chatId,
+  });
+  if (!picked) return;
+  await api('/api/settings', { TELEGRAM_CHAT_ID: picked.id });
+  await refresh();
+  await loadArchive();
+}
+
+$('#restoreBot').addEventListener('click', () => {
+  connectingRestoreBot = true;
+  show('bot');
+});
+for (const id of ['restoreChat', 'restoreChangeChat']) {
+  $('#' + id).addEventListener('click', (e) => guard(e.currentTarget, chooseRestoreChat));
+}
+for (const id of ['loadBackupIndex', 'restoreSearchAgain']) {
+  $('#' + id).addEventListener('click', (e) => guard(e.currentTarget, () => loadBackupIndex()));
+}
+$('#loadBackupMessage').addEventListener('click', (e) => guard(e.currentTarget, async () => {
+  const id = $('#restoreMessage').valueAsNumber;
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Введите номер сообщения из Telegram');
+  await loadBackupIndex(id);
+}));
+$('#restoreFiles').addEventListener('click', (e) => guard(e.currentTarget, async () => {
+  const destination = await pickDirectory({ restore: true });
+  if (!destination) return;
+  await api('/api/archive/restore', { destination });
   startPolling();
 }));
 
@@ -4590,6 +4781,6 @@ refresh()
     } else {
       await loadHome();
     }
-    return api('/api/job').then((j) => { lastJob = j; renderJob(j); }).catch(() => {});
+    return api('/api/job').then((j) => { lastJob = j; renderJob(j); if (j.running) startPolling(); }).catch(() => {});
   })
   .catch((err) => toast(err.message, true));

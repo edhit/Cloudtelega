@@ -123,6 +123,10 @@
       <!-- Список дел вместо одной строчки «осталось подключить»: раньше
            после каждого шага приходилось возвращаться сюда и гадать,
            что дальше, — теперь видно всё сразу и каждый шаг со своей кнопкой -->
+      <div class="btn-row home-workflows">
+        <button class="btn btn-primary" data-go="finish">Создать копию</button>
+        <button class="btn" data-go="archive">Восстановить копию</button>
+      </div>
       <div id="homeSetup" hidden>
         <div class="group-title" id="homeSetupTitle">Осталось настроить</div>
         <div class="group" id="homeSetupList"></div>
@@ -136,36 +140,26 @@
 
     <!-- ── 1. Начало ─────────────────────────────────────────────────── -->
     <section class="pane" id="pane-start">
-      <h1>Личное облако для фото и видео</h1>
-      <p class="lead">Программа находит на диске или на телефоне — iPhone или Android — все фото и видео и складывает их в вашу приватную группу в Telegram. Место не ограничено, платить не нужно. Настройка занимает минут десять — я проведу вас по шагам.</p>
-
-      <div class="group-title">Что понадобится</div>
-      <div class="group">
-        <div class="row"><div class="row-label"><b>Телефон с Telegram</b><small>Понадобится, чтобы создать бота и получить код входа</small></div></div>
-        <div class="row"><div class="row-label"><b>Фото и видео на этом компьютере</b><small>Внешний диск, выгрузка из iCloud или Google Photos, подключённый iPhone или Android</small></div></div>
-        <div class="row"><div class="row-label"><b>Минут десять времени</b><small>Каждый шаг проверяется сразу, вслепую ничего делать не придётся</small></div></div>
-      </div>
-
-      <div class="note blue" style="margin-bottom:14px">
-        <b>Вас несколько?</b> Наверху слева — профили. У каждого свой бот, своя группа, свой аккаунт
-        и своя база: архивы не перемешиваются. Нажмите «+», чтобы завести профиль для другого человека.
-      </div>
-
-      <div class="note blue">
-        <b>Как это устроено.</b> Файлы до 50 МБ отправляет бот. Файлы крупнее бот отправлять не умеет — для них программа
-        подключается к Telegram от вашего имени. И бот, и вход в аккаунт настраиваются один раз
-        в блоке <b>«Этот профиль»</b> слева, а шаги здесь — уже про сам архив.
-      </div>
-
-      <div class="btn-row">
-        <button class="btn btn-primary btn-lg" data-go="bot">Начать с бота →</button>
-        <button class="btn btn-lg" data-go="chat">Бот уже есть</button>
+      <h1>Ваши фото и видео в Telegram</h1>
+      <p class="lead">Cloudtelega сохраняет оригиналы в приватном чате и скачивает их обратно, когда они нужны.</p>
+      <div class="workflow-choices">
+        <article class="workflow-card">
+          <h2>Создать копию</h2>
+          <p>Выберите папку с фото и видео. Перед отправкой вы увидите список файлов, объём и чат назначения.</p>
+          <button class="btn btn-primary" data-go="finish">Выбрать папки</button>
+        </article>
+        <article class="workflow-card">
+          <h2>У меня уже есть копия</h2>
+          <p>Найдите архив в Telegram и выберите папку, куда скачать файлы.</p>
+          <button class="btn" data-go="archive">Восстановить копию</button>
+        </article>
       </div>
     </section>
 
     <!-- ── 2. Бот ────────────────────────────────────────────────────── -->
     <section class="pane" id="pane-bot">
       <h1>Бот</h1>
+      <p class="note blue" id="restoreBotHint" hidden>Для восстановления вставьте токен бота, который отправлял файлы в ваш чат. После проверки мы вернёмся к восстановлению.</p>
       <p class="lead">Бот — это «почтальон», который будет складывать файлы в ваш канал. Создаётся он в самом Telegram, за минуту, бесплатно.</p>
 
       <div class="group-title">Что сделать в Telegram</div>
@@ -372,7 +366,7 @@
 
     <!-- ── 5. Папки ──────────────────────────────────────────────────── -->
     <section class="pane" id="pane-folders">
-      <h1>Что отправлять</h1>
+      <h1>Папки с фото и видео</h1>
       <p class="lead">Укажите папки, где лежат фото и видео. Программа обойдёт их вместе со вложенными папками и сама отберёт медиафайлы: HEIC с iPhone, JPEG и MP4 с Android, RAW с фотоаппарата.</p>
 
       <div class="group-title">Выбранные папки</div>
@@ -456,8 +450,9 @@
 
     <!-- ── 7. Готово ─────────────────────────────────────────────────── -->
     <section class="pane" id="pane-finish">
-      <h1>Отправка</h1>
-      <p class="lead">Заберём снимки с телефона или внешнего диска и положим их сюда. Сначала проверим, всё ли на месте.</p>
+      <h1>Создать копию</h1>
+      <p class="lead" id="backupNext" role="status"></p>
+      <label class="hint"><input type="checkbox" id="usePhotoSettings"> Использовать настройки фотоархива для отправки в ленту</label>
 
       <div class="group">
         <div class="row"><div class="row-label"><b>Бот</b><small id="sumBotText">—</small></div><span class="pill" id="sumBot">—</span></div>
@@ -467,12 +462,25 @@
       </div>
 
       <div class="btn-row">
-        <button class="btn" id="doScan">Посмотреть, что нашлось</button>
-        <button class="btn btn-primary btn-lg" id="doSend">Отправить всё</button>
+        <button class="btn" data-go="bot" id="backupBot" hidden>Подключить бота</button>
+        <button class="btn" data-go="chat" id="backupChat" hidden>Выбрать чат</button>
+        <button class="btn btn-primary" id="doScan">Проверить папки</button>
+        <button class="btn btn-primary" id="doSend" hidden>Сохранить оригиналы</button>
+        <button class="btn" id="goRestore" data-go="archive" hidden>Восстановить файлы</button>
         <button class="btn btn-danger" id="doStop" hidden>Остановить</button>
       </div>
 
       <div id="scanResult" class="grid2" hidden></div>
+      <details id="scanFiles" hidden>
+        <summary id="scanFilesLabel">Найденные файлы</summary>
+        <ul id="scanFileList"></ul>
+      </details>
+      <p class="note blue" id="backupResult" role="status" hidden></p>
+      <div id="backupIndex" hidden>
+        <p class="hint">Сохраните список в чате для восстановления на другом компьютере. Участники чата смогут видеть имена файлов.</p>
+        <button class="btn" id="saveBackupIndex">Сохранить список в Telegram</button>
+        <p class="hint" id="backupIndexResult" role="status"></p>
+      </div>
 
       <div class="progress" id="progressWrap" hidden><div id="progressBar"></div></div>
 
@@ -490,7 +498,7 @@
 
       <h2>Что дальше</h2>
       <div class="group">
-        <div class="row"><div class="row-label"><b>Диск можно подключать снова</b><small>Программа помнит отправленное и никогда не пришлёт один и тот же снимок дважды</small></div></div>
+        <div class="row"><div class="row-label"><b>Диск можно подключать снова</b><small>При повторном запуске программа сверяет файлы с записями архива</small></div></div>
         <div class="row"><div class="row-label"><b>Разбор старых дублей</b><small id="cleanupText">Проверить, не ушли ли видео Live Photo отдельными сообщениями</small></div><button class="btn" id="doCleanup">Проверить</button></div>
       </div>
     </section>
@@ -821,8 +829,41 @@
 
     <!-- ── База ──────────────────────────────────────────────────────── -->
     <section class="pane" id="pane-archive">
-      <p class="lead">Всё, что уже уехало в Telegram. Программа заглядывает сюда перед каждой отправкой, чтобы не прислать один и тот же снимок дважды — даже если вы подключите тот же диск через год.</p>
+      <div class="workflow-card restore-workflow">
+        <h1>Восстановить файлы</h1>
+        <ol class="workflow-steps" aria-label="Шаги восстановления">
+          <li id="restoreStepChat">Чат Telegram</li>
+          <li id="restoreStepFind">Поиск копии</li>
+          <li id="restoreStepDownload">Скачивание</li>
+        </ol>
+        <p id="restoreHint"></p>
+        <p class="hint" id="restoreFolderHint" hidden>Файлы сохраняются в одну папку. Если имя занято, программа подберёт другое.</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="restoreFiles" hidden>Выбрать папку и скачать</button>
+          <button class="btn btn-primary" id="loadBackupIndex" hidden>Найти копию в Telegram</button>
+          <button class="btn btn-primary" id="restoreChat" hidden>Выбрать чат</button>
+          <button class="btn btn-primary" id="restoreBot" hidden>Подключить бота</button>
+        </div>
+        <p class="note blue" id="restoreStatus" role="status" hidden></p>
+        <details id="restoreByMessage" hidden>
+          <summary>Другой чат или поиск по номеру сообщения</summary>
+          <div class="btn-row">
+            <button class="btn" id="restoreChangeChat">Сменить чат</button>
+            <button class="btn" id="restoreSearchAgain">Найти копию заново</button>
+          </div>
+          <div class="btn-row">
+            <label for="restoreMessage">Номер сообщения со списком</label>
+            <input type="number" id="restoreMessage" min="1" step="1" inputmode="numeric">
+            <button class="btn" id="loadBackupMessage">Загрузить список</button>
+          </div>
+        </details>
+        <details id="restoreIssues" hidden>
+          <summary>Файлы, которые не удалось восстановить</summary>
+          <ul id="restoreIssueList"></ul>
+        </details>
+      </div>
 
+      <h2>Содержимое архива</h2>
       <div class="grid2" id="archiveNumbers"></div>
 
       <!-- Поиск и отбор — той же полосой, что на диске, и так же не уезжают
