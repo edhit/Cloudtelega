@@ -1,6 +1,6 @@
 import { config, livePhotoMode, pairPrefer } from './config.js';
 import { findByHash, findSentByStemName, markFailed, markSent, upsertPending } from './db.js';
-import { sha256Cached, sha256File } from './hash.js';
+import { sha256Cached } from './hash.js';
 import { log } from './logger.js';
 import { describeError } from './errors.js';
 import { scanAll, summarize } from './scanner.js';
@@ -20,7 +20,6 @@ const state = {
   total: 0,
   sent: 0,
   duplicates: 0,
-  skipped: 0,
   failed: 0,
   bytesSent: 0,
 };
@@ -50,20 +49,18 @@ function resetState(total) {
     total,
     sent: 0,
     duplicates: 0,
-    skipped: 0,
     failed: 0,
     bytesSent: 0,
   });
 }
 
 /** Сканирует каталоги: даты съёмки, схлопывание пар, сортировка по дате. */
-export async function collect({ roots, since = 0, onDateProgress, originals = false } = {}) {
+export async function collect({ roots, since = 0, onDateProgress } = {}) {
   const { files, dropped, unreadable } = await scanAll(roots, {
     since,
     prefer: pairPrefer(),
     livePhotoVideos: livePhotoMode(),
     onDateProgress,
-    keepAllFormats: originals,
   });
   return { files, dropped, unreadable, summary: summarize(files) };
 }
@@ -108,7 +105,7 @@ async function recordCompanion(companion, result, topicId, inline) {
  * hooks: { onScanned({files, dropped, summary}), onFile(event), onFinish(result) }
  * event.status: 'sent' | 'duplicate' | 'failed' | 'skipped' | 'planned'
  */
-export async function runSend({ roots, since = 0, limit = Infinity, dryRun = false, originals = false, hooks = {} }) {
+export async function runSend({ roots, since = 0, limit = Infinity, dryRun = false, hooks = {} }) {
   if (state.running) {
     const err = new Error('Отправка уже идёт');
     err.code = 'BUSY';
@@ -120,12 +117,12 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
 
   let scanned;
   try {
-    scanned = await collect({ roots, since, originals, onDateProgress: hooks.onDateProgress });
-    await hooks.onScanned?.(scanned);
+    scanned = await collect({ roots, since, onDateProgress: hooks.onDateProgress });
   } catch (err) {
     state.running = false;
     throw err;
   }
+  await hooks.onScanned?.(scanned);
 
   const { files } = scanned;
   const total = Math.min(files.length, limit === Infinity ? files.length : limit);
@@ -142,7 +139,7 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
         hooks.onFile?.({ index: state.processed, total, file, status, ...extra });
 
       // Тот же снимок в другом формате из прошлых запусков
-      if (!originals && config.crossRunNameCheck) {
+      if (config.crossRunNameCheck) {
         const twin = findSentByStemName(normalizeStem(file.name), file.takenAt);
         if (twin && twin.name.toLowerCase() !== file.name.toLowerCase() && supersededBy(file, twin)) {
           state.duplicates += 1;
@@ -153,9 +150,7 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
 
       let sha256;
       try {
-        sha256 = originals
-          ? await sha256File(file.absPath)
-          : await sha256Cached(file.absPath, file.size, file.mtime, file.name);
+        sha256 = await sha256Cached(file.absPath, file.size, file.mtime, file.name);
       } catch (err) {
         state.failed += 1;
         await emit('failed', { error: `не удалось прочитать файл: ${describeError(err)}` });
@@ -163,23 +158,12 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
       }
 
       const existing = findByHash(sha256);
-      if (originals && existing?.status === 'sent'
-          && (existing.bucket !== 'photos' || String(existing.chat_id) !== String(config.chatId))) {
-        state.skipped += 1;
-        await emit('skipped', { error: 'этот файл уже записан в другом хранилище или чате' });
-        continue;
-      }
-      const alreadySent = existing?.status === 'sent';
-      const duplicate = originals
-        ? alreadySent && existing.backup_original === 1
-        : alreadySent || existing?.status === 'skipped';
-      if (duplicate) {
+      if (existing?.status === 'sent' || existing?.status === 'skipped') {
         state.duplicates += 1;
         await emit('duplicate', { twin: existing });
         continue;
       }
-      if (!originals && existing?.status === 'failed' && existing.attempts >= config.maxAttempts) {
-        state.skipped += 1;
+      if (existing?.status === 'failed' && existing.attempts >= config.maxAttempts) {
         await emit('skipped', { error: `${existing.attempts} неудачных попыток` });
         continue;
       }
@@ -191,11 +175,11 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
         continue;
       }
 
-      if (!alreadySent) upsertPending(record);
+      upsertPending(record);
 
       try {
         const topicId = await topicForFile(file);
-        const jobs = await buildJobs(record, topicId, { originals });
+        const jobs = await buildJobs(record, topicId);
         let firstResult = null;
         let companion = null;
         let companionResult = null;
@@ -220,7 +204,6 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
           fileType: firstResult.fileType,
           videoFileId: firstResult.videoFileId,
           thumbFileId: firstResult.thumbFileId,
-          backupOriginal: originals,
         });
         // Видео Live Photo ушло вместе с кадром — записываем и его, чтобы оно
         // не отправилось повторно, если попадётся в другой папке.
@@ -233,9 +216,9 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
         // Причина целиком: по «fetch failed» в логе понять ничего нельзя
         const why = describeError(err, { kind: err.method ? 'bot' : 'mtproto' });
         state.failed += 1;
-        if (!alreadySent) markFailed(sha256, why);
+        markFailed(sha256, why);
         await emit('failed', { error: why });
-        if (err.code === 'NO_TRANSPORT' && !originals) break;
+        if (err.code === 'NO_TRANSPORT') break;
       }
 
       if (config.sendDelayMs > 0) await sleep(config.sendDelayMs);
@@ -248,7 +231,6 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
   const result = {
     sent: state.sent,
     duplicates: state.duplicates,
-    skipped: state.skipped,
     failed: state.failed,
     bytesSent: state.bytesSent,
     processed: state.processed,

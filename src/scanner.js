@@ -193,7 +193,7 @@ export function collapseDuplicatesByName(files, opts) {
 
 /** Сканирует несколько корней, проставляет даты, схлопывает дубликаты и сортирует по дате съёмки. */
 export async function scanAll(roots, opts = {}) {
-  const { since = 0, onDateProgress, prefer, livePhotoVideos, keepAllFormats = false } = opts;
+  const { since = 0, onDateProgress, prefer, livePhotoVideos } = opts;
   const all = [];
   const unreadable = [];
 
@@ -218,9 +218,7 @@ export async function scanAll(roots, opts = {}) {
   await enrichWithDates(all, onDateProgress);
 
   const filtered = since ? all.filter((f) => f.takenAt >= since) : all;
-  const { files, dropped } = keepAllFormats
-    ? { files: filtered, dropped: [] }
-    : collapseDuplicatesByName(filtered, { prefer, livePhotoVideos });
+  const { files, dropped } = collapseDuplicatesByName(filtered, { prefer, livePhotoVideos });
 
   // «По порядку» = по дате съёмки, от старых к новым.
   files.sort((a, b) => a.takenAt - b.takenAt || a.absPath.localeCompare(b.absPath));

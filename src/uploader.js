@@ -183,8 +183,7 @@ async function buildLiveJobs(file, topicId) {
   return jobs;
 }
 
-export async function buildJobs(file, topicId, { originals = false } = {}) {
-  if (originals) return [originalJob(file, buildCaption(file), topicId, { forceDocument: true })];
+export async function buildJobs(file, topicId) {
   if (file.livePhoto) return buildLiveJobs(file, topicId);
 
   // Одиночный JPEG может оказаться Motion Photo — со спрятанным внутри видео

@@ -143,7 +143,6 @@ function migrate(d) {
   add('files', 'file_type', 'TEXT');
   add('files', 'video_file_id', 'TEXT');
   add('files', 'thumb_file_id', 'TEXT');
-  add('files', 'backup_original', 'INTEGER');
   add('hash_cache', 'name', 'TEXT');
   // bucket: photos — личный архив снимков, drive — файловый диск
   add('files', 'bucket', "TEXT NOT NULL DEFAULT 'photos'");
@@ -311,13 +310,13 @@ export function upsertPending(file) {
   return findByHash(file.sha256);
 }
 
-export function markSent(sha256, { method, chatId, topicId, messageId, fileId, fileUniqueId, fileType, videoFileId, thumbFileId, backupOriginal = false }) {
+export function markSent(sha256, { method, chatId, topicId, messageId, fileId, fileUniqueId, fileType, videoFileId, thumbFileId }) {
   openDb()
     .prepare(
       `UPDATE files
           SET status = 'sent', method = ?, chat_id = ?, topic_id = ?, message_id = ?, sent_at = ?,
               file_id = ?, file_unique_id = ?, file_type = ?, video_file_id = ?, thumb_file_id = ?,
-              backup_original = ?, last_error = NULL
+              last_error = NULL
         WHERE sha256 = ?`,
     )
     .run(
@@ -331,7 +330,6 @@ export function markSent(sha256, { method, chatId, topicId, messageId, fileId, f
       fileType ?? null,
       videoFileId ?? null,
       thumbFileId ?? null,
-      backupOriginal ? 1 : null,
       sha256,
     );
 }
@@ -470,24 +468,19 @@ export function countFiles(bucket = 'photos') {
 // и подставлять туда что попало из запроса нельзя
 const SORT_COLUMNS = {
   date: 'COALESCE(sent_at, taken_at, id)',
-  taken: 'COALESCE(taken_at, sent_at, id)',
   name: 'name COLLATE NOCASE',
   size: 'size',
 };
 
 export function searchFiles({
   query = '', status = '', limit = 100, offset = 0, bucket = 'photos', folder = null,
-  sort = 'date', dir = 'desc', chatId = null,
+  sort = 'date', dir = 'desc',
 } = {}) {
   const size = Math.max(1, Math.min(500, Number(limit) || 100));
   const from = Math.max(0, Number(offset) || 0);
 
   const where = ['bucket = ?'];
   const params = [bucket];
-  if (chatId !== null) {
-    where.push('chat_id = ?');
-    params.push(String(chatId));
-  }
 
   const q = String(query).trim();
   if (q) {
@@ -902,21 +895,14 @@ const SHARED_FIELDS = [
   'stem_key', 'stem_name', 'ext', 'kind', 'bucket', 'folder', 'note',
   'status', 'method', 'chat_id', 'topic_id', 'message_id',
   'file_id', 'file_unique_id', 'file_type', 'video_file_id', 'thumb_file_id',
-  'sent_at', 'created_at', 'backup_original',
+  'sent_at', 'created_at',
 ];
 
-export function countRestorablePhotos(chatId) {
-  return openDb()
-    .prepare("SELECT COUNT(*) AS total FROM files WHERE bucket = 'photos' AND status = 'sent' AND chat_id = ?")
-    .get(chatId).total;
-}
-
 /** Записи одного хранилища — то, что уходит другим участникам. */
-export function exportRows(bucket, chatId = null) {
+export function exportRows(bucket) {
   return openDb()
-    .prepare(`SELECT ${SHARED_FIELDS.join(', ')} FROM files
-              WHERE bucket = ? AND status = 'sent' AND (? IS NULL OR chat_id = ?) ORDER BY id`)
-    .all(bucket, chatId, chatId);
+    .prepare(`SELECT ${SHARED_FIELDS.join(', ')} FROM files WHERE bucket = ? AND status = 'sent' ORDER BY id`)
+    .all(bucket);
 }
 
 /**
@@ -931,16 +917,6 @@ export function importRows(rows, bucket) {
      VALUES (${SHARED_FIELDS.map((f) => `@${f}`).join(', ')})`,
   );
 
-  const upgrade = bucket === 'photos' ? d.prepare(
-    `UPDATE files
-        SET status = 'sent', chat_id = @chat_id, method = @method, topic_id = @topic_id, message_id = @message_id,
-            file_id = @file_id, file_type = @file_type, file_unique_id = @file_unique_id,
-            video_file_id = @video_file_id, thumb_file_id = @thumb_file_id,
-            sent_at = @sent_at, backup_original = 1, last_error = NULL
-      WHERE sha256 = @sha256 AND bucket = 'photos' AND (chat_id = @chat_id OR chat_id IS NULL)
-        AND (backup_original IS NOT 1 OR status != 'sent')`,
-  ) : null;
-
   let added = 0;
   d.exec('BEGIN');
   try {
@@ -951,16 +927,7 @@ export function importRows(rows, bucket) {
       values.bucket = bucket;
       values.created_at = Number(row.created_at) || Date.now();
       values.size = Number(row.size) || 0;
-      const changes = insert.run(values).changes;
-      added += changes;
-      if (!changes && upgrade && row.status === 'sent' && row.backup_original === 1 && row.message_id) {
-        upgrade.run({
-          sha256: values.sha256, chat_id: values.chat_id, method: values.method,
-          topic_id: values.topic_id, message_id: values.message_id, file_id: values.file_id,
-          file_type: values.file_type, file_unique_id: values.file_unique_id,
-          video_file_id: values.video_file_id, thumb_file_id: values.thumb_file_id, sent_at: values.sent_at,
-        });
-      }
+      added += insert.run(values).changes;
     }
     d.exec('COMMIT');
   } catch (err) {
