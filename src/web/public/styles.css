@@ -1315,3 +1315,12 @@ a { color: var(--accent); }
 @media (max-width: 520px) {
   .task-row { align-items: flex-start; flex-direction: column; }
 }
+
+.library-preview {
+  display: block;
+  width: 100%;
+  max-height: 55vh;
+  object-fit: contain;
+}
+#libraryTools { margin: 18px 0 10px; }
+.nav [data-go] { white-space: normal; }

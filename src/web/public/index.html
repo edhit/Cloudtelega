@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cloudtelega — настройка</title>
+<title>Cloudtelega — медиатека</title>
 <!-- Значок вкладки прямо в разметке: отдельный файл — это лишний запрос,
      а без него браузер пишет 404 в консоль на каждой странице -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%235ac8fa%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23007aff%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227.5%22%20fill%3D%22url%28%23g%29%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M11%2022.5a5%205%200%200%201-.5-10%206.3%206.3%200%200%201%2012.1-1.5%204.5%204.5%200%200%201%20.4%209%22%2F%3E%3Cpath%20d%3D%22M16%2024.5v-9.6%22%2F%3E%3Cpath%20d%3D%22m12.4%2018.2%203.6-3.4%203.6%203.4%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
@@ -29,14 +29,18 @@
         <span class="account-text"><b>Добавить профиль</b></span>
       </button>
     </div>
-    <ul class="nav nav-plain" id="navHome"></ul>
-
-    <div class="side-title">Хранилища</div>
-    <ul class="nav nav-plain" id="navApps"></ul>
+    <nav aria-label="Медиатека">
+      <ul class="nav nav-plain">
+        <li><button data-go="archive">Мои фото и видео</button></li>
+        <li><button data-go="finish">Добавить фото</button></li>
+        <li><button data-go="restore">Скачать медиатеку</button></li>
+      </ul>
+    </nav>
 
     <details class="side-settings" id="sideSettings">
     <summary class="side-title">Настройки</summary>
     <ul class="nav nav-plain" id="navExtra">
+      <li><button data-go="chat">Чат хранения</button></li>
       <li>
         <button data-pane="bot" aria-label="Бот">
           <!-- робот: бот, от имени которого всё отправляется -->
@@ -45,7 +49,7 @@
             <path d="M11 4.2v3.2"/><circle cx="11" cy="3.2" r="1.1"/>
             <circle cx="8" cy="12.2" r="1.1"/><circle cx="14" cy="12.2" r="1.1"/>
           </svg>
-          <span class="nav-label">Бот</span>
+          <span class="nav-label">Подключение Telegram</span>
         </button>
       </li>
       <li>
@@ -92,51 +96,6 @@
 
   <main class="content">
 
-    <!--
-      Шапка открытого хранилища. Хранилище — это чат в Telegram, а вкладки —
-      три вопроса о нём: что внутри, как туда класть, кого пускаю. Панели
-      ниже общие, шапка просто переключает, какая из них видна.
-    -->
-    <div class="storage-head" id="storageHead" hidden>
-      <div class="storage-title">
-        <span class="storage-icon" id="storageIcon"></span>
-        <div>
-          <h1 id="storageName">Хранилище</h1>
-          <button class="chat-chip" id="storageChat" title="В каком чате Telegram лежит">
-            <span class="chat-chip-avatar" id="storageChatAvatar"></span>
-            <span class="chat-chip-text" id="storageChatName">Не выбрано</span>
-            <svg class="chat-chip-caret" viewBox="0 0 20 20" aria-hidden="true"><path d="m6.5 8.2 3.5 3.4 3.5-3.4"/></svg>
-          </button>
-        </div>
-      </div>
-      <nav class="tabs" id="storageTabs"></nav>
-    </div>
-
-    <section class="pane active" id="pane-home">
-      <div class="home-head">
-        <div>
-          <h1 id="homeTitle">Что хотите сделать?</h1>
-          <p class="lead">Выберите задачу. Cloudtelega подскажет, как подключить Telegram, когда он понадобится.</p>
-        </div>
-        <div class="home-avatar profile-avatar big" id="homeAvatar"></div>
-      </div>
-      <div class="group">
-        <div class="row task-row"><div class="row-label"><b>Сохранить фото и видео</b><small>Выберите папки. Оригиналы будут храниться в вашем чате Telegram.</small></div><button class="btn btn-primary" data-go="finish">Создать копию</button></div>
-        <div class="row task-row"><div class="row-label"><b>Вернуть фото и видео на компьютер</b><small>Найдите свою копию в Telegram и выберите папку для скачивания.</small></div><button class="btn" data-go="restore">Восстановить копию</button></div>
-        <div class="row task-row"><div class="row-label"><b>Хранить документы и другие файлы</b><small>Загружайте отдельные файлы или целые папки.</small></div><button class="btn" data-go="drive">Открыть диск</button></div>
-        <div class="row task-row"><div class="row-label"><b>Пригласить человека</b><small>Создайте ссылку на нужное хранилище и выберите срок доступа.</small></div><button class="btn" data-go="sharing">Настроить доступ</button></div>
-      </div>
-    </section>
-
-    <section class="pane" id="pane-sharing">
-      <h1>Куда пригласить человека?</h1>
-      <p class="lead">Ссылка откроет чат Telegram со всеми файлами в нём.</p>
-      <div class="group">
-        <div class="row task-row"><div class="row-label"><b>Диск</b><small id="shareDriveChat"></small></div><button class="btn" id="shareDrive">Выбрать диск</button></div>
-        <div class="row task-row"><div class="row-label"><b>Фотоархив</b><small id="sharePhotoChat"></small></div><button class="btn" id="sharePhotos">Выбрать фотоархив</button></div>
-      </div>
-    </section>
-
     <!-- ── 2. Бот ────────────────────────────────────────────────────── -->
     <section class="pane" id="pane-bot">
       <h1>Подключить бота Telegram</h1>
@@ -169,8 +128,8 @@
 
       <!-- Управление с телефона — это про бота, поэтому живёт здесь,
            а не в конце шагов настройки архива -->
-      <div class="group-title">Команды и гости</div>
-      <div class="group">
+      <details class="group" style="padding: 14px 20px">
+        <summary>Управление из Telegram</summary>
         <div class="row">
           <div class="row-label"><b>Принимать команды и автоматически закрывать доступ гостей</b><small id="botText">—</small></div>
           <div class="row-side">
@@ -194,14 +153,12 @@
             <div><span class="chip">/scan</span> что нового на диске</div>
             <div><span class="chip">/send</span> отправить всё новое</div>
             <div><span class="chip">/devices</span> какие диски и телефоны видны</div>
-            <div><span class="chip">/drive</span> сколько файлов на диске</div>
-            <div><span class="chip">/access</span> выдать ссылку на доступ</div>
             <div><span class="chip">/last</span> что ушло последним</div>
           </div>
           <p class="hint">Команды бот принимает только в личной переписке и только от тех,
             кто перечислен выше.</p>
         </div>
-      </div>
+      </details>
 
     </section>
 
@@ -211,19 +168,19 @@
       <p class="lead">Выберите приватную группу или канал, куда будут отправляться фото и видео. Если нужны папки по годам, используйте группу с включёнными темами.</p>
 
       <div class="options">
-        <button class="option option-primary" id="optionCreate" aria-pressed="true">
+        <button class="option" id="optionCreate" aria-pressed="false">
           <span class="option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3.6 1.9 4.6 4.6 1.9-4.6 1.9L12 16.6l-1.9-4.6L5.5 10l4.6-1.9L12 3.6Z"/><path d="M18.4 15.6l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8.8-1.9Z"/></svg></span>
           <b>Создать за меня</b>
           <small>Программа сама сделает группу, включит темы и добавит бота</small>
         </button>
-        <button class="option" id="optionExisting" aria-pressed="false">
+        <button class="option option-primary" id="optionExisting" aria-pressed="true">
           <span class="option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.4 7.6a2 2 0 0 1 2-2h3.6l1.9 2.1h6.7a2 2 0 0 1 2 2v1.1H3.4V7.6Z"/><path d="M3.4 10.8h17.2l-1.5 6.6a2 2 0 0 1-2 1.6H6.9a2 2 0 0 1-2-1.6l-1.5-6.6Z"/></svg></span>
           <b>У меня уже есть</b>
           <small>Подключить группу или канал, которые вы создали сами</small>
         </button>
       </div>
 
-      <div id="createBlock">
+      <div id="createBlock" hidden>
         <div class="group">
           <div class="row row-stack">
             <label class="field-label" for="groupTitle">Название группы</label>
@@ -246,13 +203,13 @@
         </div>
       </div>
 
-      <div id="existingBlock" hidden>
+      <div id="existingBlock">
         <div class="group" style="padding: 18px 20px">
           <ol class="steps">
             <li>В Telegram: <b>карандаш</b> (Новое сообщение) → <b>Создать группу</b>. Название любое, участников можно не добавлять.</li>
             <li>Откройте группу → название сверху → <b>Изменить</b> → <b>Тип группы</b> → <b>Частная группа</b>.</li>
             <li>Там же <b>Изменить</b> → включите переключатель <b>Темы</b> (в некоторых версиях — <b>Topics</b>). Появятся папки.</li>
-            <li><b>Изменить</b> → <b>Администраторы</b> → <b>Добавить администратора</b> → найдите своего бота. Оставьте <b>Публикация сообщений</b>, <b>Удаление сообщений</b> и <b>Управление темами</b>.</li>
+            <li><b>Изменить</b> → <b>Администраторы</b> → <b>Добавить администратора</b> → найдите своего бота. Дайте боту право отправлять и закреплять сообщения. Если используете папки по годам, разрешите также управление темами.</li>
             <li>Напишите в группе любое сообщение и нажмите кнопку ниже.</li>
           </ol>
           <div class="btn-row">
@@ -347,13 +304,13 @@
 
     <!-- ── 5. Папки ──────────────────────────────────────────────────── -->
     <section class="pane" id="pane-folders">
-      <h1>Папки с фото и видео</h1>
+      <h1>Добавить фото и видео</h1>
       <p class="lead">Укажите папки, где лежат фото и видео. Программа обойдёт их вместе со вложенными папками и сама отберёт медиафайлы: HEIC с iPhone, JPEG и MP4 с Android, RAW с фотоаппарата.</p>
 
       <div class="group-title">Выбранные папки</div>
       <div class="group" id="pathList"></div>
       <div class="btn-row">
-        <button class="btn btn-icon" id="addPath">
+        <button class="btn btn-primary btn-icon" id="addPath">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6.4a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2V7.4Z"/><path d="M11 11.4v4.2M8.9 13.5h4.2"/></svg>
           <span>Добавить папку…</span>
         </button>
@@ -371,80 +328,17 @@
       </div>
     </section>
 
-    <!-- ── 6. Настройки отправки ─────────────────────────────────────── -->
-    <section class="pane" id="pane-prefs">
-      <h1>Как отправлять</h1>
-      <p class="lead">Значения по умолчанию подходят большинству. Если не уверены — просто идите дальше.</p>
-
-      <div class="group-title">Вид архива</div>
-      <div class="group">
-        <div class="row">
-          <div class="row-label"><b>Лентой или файлами</b><small>Лента — фото с превью, листается как галерея. Файлы — оригиналы без сжатия, но превью не будет</small></div>
-          <div class="seg" id="segSend">
-            <label><input type="radio" name="sendmode" value="feed" checked><span>Лента</span></label>
-            <label><input type="radio" name="sendmode" value="doc"><span>Файлы</span></label>
-          </div>
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Хранить и оригиналы HEIC</b><small>Кроме показанного JPEG отправляется исходный файл с iPhone. Занимает вдвое больше сообщений</small></div>
-          <label class="switch"><input type="checkbox" id="keepHeic"><span></span></label>
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Живые снимки</b><small>Live Photo с iPhone и Motion Photo с Android уходят одним живым снимком</small></div>
-          <div class="seg" id="segLive">
-            <label><input type="radio" name="live" value="live" checked><span>Живыми</span></label>
-            <label><input type="radio" name="live" value="send"><span>Раздельно</span></label>
-            <label><input type="radio" name="live" value="skip"><span>Без видео</span></label>
-          </div>
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Подпись под фото</b><small>Как выглядит текст под каждым снимком</small></div>
-          <div class="seg" id="segCaption">
-            <label><input type="radio" name="caption" value="pretty" checked><span>Красиво</span></label>
-            <label><input type="radio" name="caption" value="plain"><span>Просто</span></label>
-            <label><input type="radio" name="caption" value="minimal"><span>Минимум</span></label>
-          </div>
-        </div>
-      </div>
-
-      <div class="group-title">Как будет выглядеть сообщение</div>
-      <div class="preview">
-        <div class="bubble">
-          <div class="bubble-photo" id="bubblePhoto" aria-hidden="true"></div>
-          <div class="bubble-caption" id="captionPreview"></div>
-          <div class="bubble-time">20:16</div>
-        </div>
-        <div class="btn-row" style="margin-top:14px">
-          <div class="seg" id="segPreviewKind">
-            <label><input type="radio" name="previewkind" value="photo" checked><span>Фото</span></label>
-            <label><input type="radio" name="previewkind" value="live"><span>Live Photo</span></label>
-            <label><input type="radio" name="previewkind" value="video"><span>Видео</span></label>
-          </div>
-          <span class="hint" style="margin:0">Это настоящая подпись — ровно такая уйдёт в Telegram</span>
-        </div>
-      </div>
-
-      <div class="btn-row">
-        <span id="prefsStatus" class="pill">сохраняется автоматически</span>
-      </div>
-    </section>
-
     <!-- ── 7. Готово ─────────────────────────────────────────────────── -->
     <section class="pane" id="pane-finish">
-      <h1>Создать копию</h1>
+      <h2>Загрузка</h2>
       <p class="lead" id="backupNext" role="status"></p>
       <p class="hint" id="backupDestination"></p>
-      <details class="backup-options">
-        <summary>Дополнительные настройки отправки</summary>
-        <label class="hint"><input type="checkbox" id="usePhotoSettings"> Использовать настройки фотоархива для отправки в ленту</label>
-      </details>
-
       <div class="btn-row">
-        <button class="btn" data-setup="bot" data-return="finish" id="backupBot" hidden>Подключить бота</button>
-        <button class="btn" data-go="chat" id="backupChat" hidden>Выбрать чат</button>
-        <button class="btn btn-primary" id="doScan">Проверить папки</button>
-        <button class="btn btn-primary" id="doSend" hidden>Сохранить оригиналы</button>
-        <button class="btn" id="goRestore" data-go="restore" hidden>Восстановить файлы</button>
+        <button class="btn btn-primary" data-setup="bot" data-return="finish" id="backupBot" hidden>Подключить бота</button>
+        <button class="btn btn-primary" data-go="chat" id="backupChat" hidden>Подключить приватный чат</button>
+        <button class="btn btn-primary" id="doScan">Посмотреть файлы</button>
+        <button class="btn btn-primary" id="doSend" hidden>Загрузить оригиналы</button>
+        <button class="btn" id="goRestore" data-go="archive" hidden>Открыть медиатеку</button>
         <button class="btn btn-danger" id="doStop" hidden>Остановить</button>
       </div>
 
@@ -455,8 +349,7 @@
       </details>
       <p class="note blue" id="backupResult" role="status" hidden></p>
       <div id="backupIndex" hidden>
-        <p class="hint">Сохраните список в чате для восстановления на другом компьютере. Участники чата смогут видеть имена файлов.</p>
-        <button class="btn" id="saveBackupIndex">Сохранить список в Telegram</button>
+        <button class="btn" id="saveBackupIndex" hidden>Повторить синхронизацию</button>
         <p class="hint" id="backupIndexResult" role="status"></p>
       </div>
 
@@ -474,11 +367,6 @@
       </div>
       <div class="log" id="log" hidden></div>
 
-      <h2>Что дальше</h2>
-      <div class="group">
-        <div class="row"><div class="row-label"><b>Диск можно подключать снова</b><small>При повторном запуске программа сверяет файлы с записями архива</small></div></div>
-        <div class="row"><div class="row-label"><b>Разбор старых дублей</b><small id="cleanupText">Проверить, не ушли ли видео Live Photo отдельными сообщениями</small></div><button class="btn" id="doCleanup">Проверить</button></div>
-      </div>
     </section>
 
     <!-- ── Профиль ───────────────────────────────────────────────────── -->
@@ -580,243 +468,13 @@
       </div>
     </section>
 
-    <!-- ── Диск ──────────────────────────────────────────────────────── -->
-    <section class="pane pane-wide" id="pane-drive">
-      <div class="note blue" id="driveWhere" hidden>
-        <b>Подключите чат для диска</b>
-        <p id="driveSetupHint"></p>
-        <div class="btn-row">
-          <button class="btn btn-primary" data-setup="bot" data-return="drive" id="driveConnectBot" hidden>Подключить бота</button>
-          <button class="btn btn-primary" id="drivePick">Выбрать существующий чат</button>
-          <button class="btn" id="driveCreate">Создать новый чат</button>
-        </div>
-      </div>
-      <div id="driveContent" hidden>
-      <div class="drive-actions">
-        <button class="btn btn-icon" id="driveNewFolder" title="Новая папка">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6.4a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2V7.4Z"/><path d="M11 11.4v4.2M8.9 13.5h4.2"/></svg>
-          <span>Новая папка</span>
-        </button>
-        <button class="btn btn-icon" id="driveSync" title="Обновить общий список в чате">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.4"/><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.6"/><path d="M4 20v-4.6h4.6M20 4v4.6h-4.6"/></svg>
-          <span>Синхронизировать</span>
-        </button>
-        <button class="btn btn-primary btn-icon" id="drivePickFiles">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16.2V5.4"/><path d="m7.8 9.6 4.2-4.2 4.2 4.2"/><path d="M5 15.4v2.2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.2"/></svg>
-          <span>Загрузить</span>
-        </button>
-        <input type="file" id="driveFileInput" multiple hidden>
-      </div>
-
-      <div class="drive-sticky">
-      <div class="toolbar">
-        <nav class="crumbs" id="driveCrumbs"></nav>
-        <label class="search">
-          <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.2"/><path d="m12.8 12.8 3.6 3.6"/></svg>
-          <input type="text" id="driveSearch" placeholder="Поиск" autocomplete="off" spellcheck="false">
-          <button type="button" class="search-clear" id="driveSearchClear" hidden aria-label="Очистить">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6.6 6.6 6.8 6.8M13.4 6.6l-6.8 6.8"/></svg>
-          </button>
-        </label>
-      </div>
-
-      <!-- Шапка колонок: сортировка там же, где в любом файловом менеджере —
-           щелчок по названию колонки, повторный меняет направление -->
-      <div class="cols" id="driveCols">
-        <span class="col-icon"></span>
-        <button class="col" data-sort="name">Имя</button>
-        <button class="col col-size" data-sort="size">Размер</button>
-        <button class="col col-date" data-sort="date">Загружен</button>
-        <span class="col-menu"></span>
-      </div>
-      </div>
-
-      <div class="dropzone" id="driveDrop">
-        <div class="drop-hint" id="driveDropHint">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16.2V5.4"/><path d="m7.8 9.6 4.2-4.2 4.2 4.2"/><path d="M5 15.4v2.2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.2"/></svg>
-          <b id="driveDropWhere">Отпустите — загружу на диск</b>
-          <small id="driveDropChat"></small>
-        </div>
-        <div id="driveBody"></div>
-      </div>
-
-      <div class="btn-row" id="driveMoreRow" hidden>
-        <button class="btn" id="driveMore">Показать ещё 100</button>
-        <span class="hint" style="margin:0" id="driveCounter"></span>
-      </div>
-
-      <!-- Полоса появляется, только когда что-то отмечено: пока ничего не
-           выбрано, ей нечего показывать, и она не занимает места -->
-      <div class="bulk" id="driveBulk" hidden>
-        <span class="bulk-count" id="driveBulkCount"></span>
-        <div class="bulk-acts">
-          <button class="btn btn-icon" id="bulkDownload">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7.8 10.8 4.2 4.2 4.2-4.2"/><path d="M5 17.6v1.2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.2"/></svg>
-            <span>Скачать</span>
-          </button>
-          <button class="btn btn-icon" id="bulkMove">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2H5.4a2 2 0 0 1-2-2V7.4Z"/><path d="M9.6 12.4h5"/><path d="m12.6 10.4 2 2-2 2"/></svg>
-            <span>Переложить</span>
-          </button>
-          <button class="btn btn-icon" id="bulkShare">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.4V4.8"/><path d="m8.2 8.2 3.8-3.4 3.8 3.4"/><path d="M5.4 13.4v4a1.8 1.8 0 0 0 1.8 1.8h9.6a1.8 1.8 0 0 0 1.8-1.8v-4"/></svg>
-            <span>Отправить</span>
-          </button>
-          <button class="btn btn-icon btn-danger" id="bulkRemove">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14"/><path d="M9.4 7V5.4h5.2V7"/><path d="m6.8 7 .9 11.2a1.8 1.8 0 0 0 1.8 1.6h5a1.8 1.8 0 0 0 1.8-1.6L17.2 7"/></svg>
-            <span>Убрать</span>
-          </button>
-          <button class="btn btn-icon" id="bulkClear" title="Снять выделение (Esc)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>
-            <span>Снять</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="group-title">Ещё</div>
-      <div class="group">
-        <div class="row">
-          <span class="row-glyph blue">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6.4a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2V7.4Z"/><path d="M12 15.4v-4.6M9.9 12.9 12 10.8l2.1 2.1"/></svg>
-          </span>
-          <div class="row-label">
-            <b>Загрузить папку с компьютера</b>
-            <small>Со всеми вложенными папками — дерево на диске повторит дерево на компьютере</small>
-          </div>
-          <button class="btn" id="driveAdd">Выбрать папку…</button>
-          <!-- webkitdirectory — единственный способ дать браузеру выбрать папку;
-               вместе с файлами он отдаёт и их путь внутри неё -->
-          <input type="file" id="driveDirInput" webkitdirectory directory multiple hidden>
-        </div>
-      </div>
-      </div>
-    </section>
-
-    <!-- ── Как устроен диск: своя страница настроек, не общая ────────────
-         Общую («Общий список») показывают оба хранилища, и настройка
-         про папки диска вылезла бы в фотоархиве, где её включать нечему -->
-    <section class="pane" id="pane-drive-prefs">
-      <h1>Как устроен диск</h1>
-      <p class="lead">Одна настройка: показывать ли папки диска в самом Telegram.</p>
-
-      <div class="group">
-        <div class="row">
-          <span class="row-glyph green">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.2 7.4a2 2 0 0 1 2-2h3.4l1.8 2h6.4a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H5.2a2 2 0 0 1-2-2V7.4Z"/></svg>
-          </span>
-          <div class="row-label"><b>Папки — темами в чате</b><small>Папка на диске видна в Telegram как отдельная тема. Без этого папки остаются только в программе, а в чате идёт одна общая лента</small></div>
-          <label class="switch"><input type="checkbox" id="driveFolders" checked><span></span></label>
-        </div>
-      </div>
-    </section>
-
-    <!-- ── Доступ ────────────────────────────────────────────────────── -->
-    <!-- ── Общий список: чтобы у всех участников было одинаково ──────── -->
-    <section class="pane" id="pane-sync">
-      <h1>Общий список</h1>
-      <p class="lead" id="syncLead">Список файлов лежит на этом компьютере. Чтобы остальные участники
-        видели то же самое, выложите его в чат — и забирайте оттуда, когда кто-то другой что-то добавил.</p>
-
-      <div class="grid2" id="syncNumbers"></div>
-
-      <div class="group-title">Выложить и забрать</div>
-      <div class="group">
-        <div class="row">
-          <div class="row-label"><b>Выложить в чат</b><small id="syncPublishSub">Свежий список уедет в чат хранилища отдельным сообщением</small></div>
-          <button class="btn btn-primary" id="syncPublish">Выложить</button>
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Забрать из чата</b><small>Чужие записи добавятся к вашим. Ваши не пропадут и не изменятся</small></div>
-          <button class="btn" id="syncPull">Забрать</button>
-        </div>
-      </div>
-
-      <div class="group-title">Новый компьютер</div>
-      <div class="group">
-        <div class="row">
-          <div class="row-label">
-            <b>Подтянуть всё из Telegram</b>
-            <small>Поставили программу заново — файлы никуда не делись. Список лежит в чате
-              закреплённым сообщением, программа найдёт его сама</small>
-          </div>
-          <button class="btn" id="syncRestore">Подтянуть</button>
-        </div>
-      </div>
-
-      <div class="note blue">
-        <b>Что уходит в чат.</b> Только имена файлов, размеры и номера сообщений — то, что и так
-        видно в чате. Пути на вашем компьютере в список не попадают: их незачем знать тем,
-        кого вы пустили. Прежний список программа заменяет новым, а не копит — в чате всегда
-        одно закреплённое сообщение.
-      </div>
-    </section>
-
-    <section class="pane" id="pane-access">
-      <h1>Доступ по ссылке</h1>
-      <p class="lead" id="accessLead"></p>
-      <div class="btn-row" id="accessSetup" hidden>
-        <button class="btn btn-primary" data-setup="bot" data-return="access" id="accessConnectBot">Подключить бота</button>
-        <button class="btn" id="accessSelectChat">Выбрать чат</button>
-      </div>
-      <div id="accessContent" hidden>
-      <p class="note" id="accessAutomation">
-        Чтобы Cloudtelega вовремя закрывала доступ гостей, включите приём команд и оставьте программу открытой.
-        <button class="btn" data-setup="bot" data-return="access">Настройки бота</button>
-      </p>
-      <div class="grid2" id="accessNumbers"></div>
-
-      <div class="group-title">Новая ссылка</div>
-      <div class="group">
-        <div class="row row-stack">
-          <label class="field-label" for="accessName">Для кого (необязательно)</label>
-          <input type="text" id="accessName" placeholder="Например, Маше на выходные" maxlength="32">
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Насколько дать доступ</b><small>Через это время человек будет убран из чата</small></div>
-          <div class="seg" id="segAccess"></div>
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Сколько человек пустить</b><small>По одноразовой ссылке войдёт только один</small></div>
-          <div class="seg" id="segLimit">
-            <label><input type="radio" name="acclimit" value="1" checked><span>Один</span></label>
-            <label><input type="radio" name="acclimit" value="5"><span>До пяти</span></label>
-            <label><input type="radio" name="acclimit" value="0"><span>Сколько угодно</span></label>
-          </div>
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Ссылка живёт</b><small>После этого по ней уже не войти, даже если не использовали</small></div>
-          <div class="seg" id="segLinkLife">
-            <label><input type="radio" name="acclife" value="48" checked><span>2 дня</span></label>
-            <label><input type="radio" name="acclife" value="168"><span>Неделю</span></label>
-            <label><input type="radio" name="acclife" value="0"><span>Бессрочно</span></label>
-          </div>
-        </div>
-        <div class="row">
-          <div class="row-label"><b>Создать ссылку</b><small id="accessHint">Ссылку можно будет скопировать и отправить</small></div>
-          <button class="btn btn-primary" id="accessCreate">Создать</button>
-        </div>
-      </div>
-
-      <div class="group-title">Действующие ссылки</div>
-      <div class="group" id="accessLinks"></div>
-
-      <div class="btn-row" style="justify-content:space-between">
-        <span class="group-title" style="padding:0">Гости</span>
-        <button class="btn" id="accessSweep">Проверить сроки сейчас</button>
-      </div>
-      <div class="group" id="accessGuests"></div>
-
-      </div>
-    </section>
-
-    <!-- ── База ──────────────────────────────────────────────────────── -->
     <section class="pane" id="pane-restore">
-      <h1>Восстановить файлы</h1>
+      <h1>Открыть или скачать медиатеку</h1>
       <p class="lead" id="restoreHint"></p>
       <p class="hint" id="restoreFolderHint" hidden>Файлы сохраняются в одну папку. Если имя занято, программа подберёт другое.</p>
       <div class="btn-row">
-        <button class="btn btn-primary" id="restoreFiles" hidden>Выбрать папку и скачать</button>
-        <button class="btn btn-primary" id="loadBackupIndex" hidden>Найти копию в Telegram</button>
+        <button class="btn btn-primary" id="restoreFiles" hidden>Скачать все файлы</button>
+        <button class="btn btn-primary" id="loadBackupIndex" hidden>Открыть медиатеку из Telegram</button>
         <button class="btn btn-primary" id="restoreChat" hidden>Выбрать чат</button>
         <button class="btn btn-primary" id="restoreBot" hidden>Подключить бота</button>
       </div>
@@ -839,48 +497,26 @@
       </details>
     </section>
 
-    <section class="pane" id="pane-archive">
-      <h2>Содержимое архива</h2>
-      <div class="grid2" id="archiveNumbers"></div>
-
-      <!-- Поиск и отбор — той же полосой, что на диске, и так же не уезжают
-           при прокрутке: список длинный, а искать в нём приходится часто -->
-      <div class="drive-sticky">
-        <div class="toolbar">
-          <span class="group-title" id="archiveRowsTitle" style="padding:0">Что внутри</span>
-          <label class="search">
-            <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.2"/><path d="m12.8 12.8 3.6 3.6"/></svg>
-            <input type="text" id="archiveSearch" placeholder="Поиск" autocomplete="off" spellcheck="false">
-            <button type="button" class="search-clear" id="archiveSearchClear" hidden aria-label="Очистить">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6.6 6.6 6.8 6.8M13.4 6.6l-6.8 6.8"/></svg>
-            </button>
-          </label>
-        </div>
-        <div class="toolbar toolbar-filters">
-          <div class="seg" id="segArchiveStatus">
-            <label><input type="radio" name="archstatus" value="" checked><span>Все</span></label>
-            <label><input type="radio" name="archstatus" value="sent"><span>В архиве</span></label>
-            <label><input type="radio" name="archstatus" value="failed"><span>Ошибки</span></label>
-            <label><input type="radio" name="archstatus" value="skipped"><span>Пропущенные</span></label>
-          </div>
-        </div>
+    <section class="pane active" id="pane-archive">
+      <h1>Мои фото и видео</h1>
+      <p class="lead" id="libraryHint">Оригиналы хранятся в вашем приватном чате Telegram.</p>
+      <div class="btn-row">
+        <button class="btn btn-primary" data-go="finish">Добавить фото</button>
+        <button class="btn" data-go="restore" id="openExistingLibrary">Открыть существующую медиатеку</button>
       </div>
-
+      <div class="note blue" id="libraryPending" hidden>
+        <p id="libraryPendingText" role="status">Часть файлов ещё не появилась на других компьютерах. Синхронизируйте медиатеку.</p>
+        <button class="btn" id="syncLibrary">Синхронизировать</button>
+      </div>
+      <div class="toolbar" id="libraryTools" hidden>
+        <label class="field-label" for="archiveSearch">Имя файла</label>
+        <input type="search" id="archiveSearch" placeholder="Например, IMG_3024" autocomplete="off">
+      </div>
       <div class="group" id="archiveRows"></div>
-      <p class="hint">Нажмите на снимок — откроется само сообщение в Telegram, там он в полном размере. Картинки программа сюда не тянет, чтобы не упереться в ограничения Telegram на число запросов.</p>
       <div class="btn-row" id="archiveMoreRow" hidden>
-        <button class="btn" id="archiveMore">Показать ещё 100</button>
-        <span class="hint" style="margin:0" id="archiveCounter"></span>
+        <button class="btn" id="archiveMore">Показать ещё</button>
+        <span class="hint" id="archiveCounter"></span>
       </div>
-
-      <div class="group-title">Файл базы</div>
-      <div class="group">
-        <div class="row"><div class="row-label"><b>Где лежит</b><small class="mono" id="dbPath">—</small></div></div>
-        <div class="row"><div class="row-label"><b>Размер и движок</b><small id="dbMeta">—</small></div></div>
-        <div class="row"><div class="row-label"><b>Если удалить этот файл</b><small>Программа посчитает, что архив пуст, и отправит всё заново — в Telegram появятся дубликаты. Сам файл ничего не весит и его полезно скопировать вместе с настройками</small></div></div>
-      </div>
-
-      <div class="btn-row"><button class="btn" id="refreshArchive">Обновить</button></div>
     </section>
 
     <!-- Одна кнопка «дальше» на всю программу: она знает порядок настройки
@@ -919,31 +555,6 @@
   Окошко загрузки живёт поверх страницы, в правом нижнем углу: так его видно
   с любой вкладки и на любой прокрутке, и оно не уезжает вместе со списком.
 -->
-<div class="uploads" id="driveUploads" hidden>
-  <div class="uploads-head">
-    <div class="uploads-what">
-      <b id="uploadsTitle">Загрузка</b>
-      <span class="uploads-sub" id="uploadsSub"></span>
-    </div>
-    <div class="uploads-buttons">
-      <button class="uploads-btn" id="uploadsFold" title="Свернуть" aria-expanded="true">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6.5 8.2 3.5 3.4 3.5-3.4"/></svg>
-      </button>
-      <button class="uploads-btn" id="uploadsClose" title="Закрыть">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6.6 6.6 6.8 6.8M13.4 6.6l-6.8 6.8"/></svg>
-      </button>
-    </div>
-  </div>
-  <div id="uploadsList"></div>
-</div>
-
-<!--
-  Меню по правой кнопке, как в проводнике: появляется у курсора, закрывается
-  щелчком мимо, Escape или прокруткой. Одно на всю страницу — списков много,
-  а меню в каждый момент открыто ровно одно.
--->
-<div class="ctx" id="ctxMenu" hidden role="menu"></div>
-
 <div class="modal-backdrop" id="modal" hidden>
   <div class="modal-card">
     <div class="modal-icon" id="modalIcon" hidden></div>

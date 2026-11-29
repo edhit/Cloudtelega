@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
+import { pipeline as copyStream } from 'node:stream/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { config, heicMode, livePhotoMode, pairPrefer, reloadConfig } from '../co
 import { describeError } from '../errors.js';
 import { envExists, envPath, updateEnv } from '../env.js';
 import {
-  closeDb, countFiles, countRestorablePhotos, fileIdCoverage, listAllFolders, listFiles, listGuests, listSeenChats,
+  closeDb, countFiles, countRestorablePhotos, fileById, fileIdCoverage, listAllFolders, listFiles, listGuests, listSeenChats,
   listSeenPeople, listShareTargets, listTopics, noteShareTarget, putSeenChat, searchFiles,
   sqliteDriver, stats,
 } from '../db.js';
@@ -19,7 +20,7 @@ import { connectGuides, detectPhones, inspectMount, listMountPoints } from '../d
 import { log, humanSize, onLog } from '../logger.js';
 import { buildCaption } from '../caption.js';
 import { collect, isRunning, requestStop, runSend, sendState } from '../pipeline.js';
-import { restorePhotos } from '../restore.js';
+import { downloadVerifiedPhoto, restorePhotos } from '../restore.js';
 import { summarizeUnreadable } from '../scanner.js';
 import {
   createFolder, driveOverview, folders as driveFolders, getFileBack, moveFile,
@@ -32,7 +33,8 @@ import {
 } from '../sharing.js';
 import { cleanupStrayLiveVideos, describeStray } from '../cleanup.js';
 import {
-  publishSnapshot, pullSnapshot, restoreFromChats, syncState, syncTargets,
+  markPhotoCatalogPending, photoCatalogPending, publishSnapshot, pullSnapshot, readPhotoCatalogForUpload,
+  restoreFromChats, syncState, syncTargets,
 } from '../sync.js';
 import {
   botConfigured, fileUrl, getChat, getChatMember, getFilePath, getMe, sendMessageWithToken,
@@ -98,7 +100,7 @@ function refreshBot() {
 
 // problem, а не error: любое поле error в ответе клиент считает отказом запроса,
 // и тогда упавшая операция переставала отображаться вовсе.
-const job = { mode: null, summary: null, problem: null, finished: null, lines: [], result: null };
+const job = { mode: null, summary: null, problem: null, finished: null, lines: [], result: null, catalog: null };
 let jobProfile = null;
 let backupPreview = null;
 let syncingPhotos = false;
@@ -106,7 +108,7 @@ let syncingPhotos = false;
 const backupInputs = () => JSON.stringify([config.profile, config.chatId, config.scanPaths]);
 
 async function syncPhotoIndex(action) {
-  if (syncingPhotos || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+  if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
   syncingPhotos = true;
   try {
     return await action();
@@ -160,6 +162,7 @@ function beginJob(mode, firstLine, paths = config.scanPaths) {
   job.finished = null;
   job.lines = [];
   job.result = null;
+  job.catalog = null;
   note(firstLine);
   note(`Папок для обхода: ${paths.length}${paths.length ? ` — ${paths.join(', ')}` : ''}`);
   return mirrorLogToJob();
@@ -245,8 +248,9 @@ async function startScan({ originals = false } = {}) {
     });
 }
 
-async function startSend({ originals = false, preview } = {}) {
-  if (syncingPhotos || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+async function startSend({ originals = false, preview, cloud = false } = {}) {
+  originals ||= cloud;
+  if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
   if (originals) {
     if (!preview || backupPreview?.id !== preview || backupPreview.inputs !== backupInputs()) {
       throw new Error('Сначала проверьте папки. После изменения папок или чата проверку нужно повторить');
@@ -257,45 +261,60 @@ async function startSend({ originals = false, preview } = {}) {
   const unmirror = beginJob('send', 'Сканирую каталоги…');
   note(`Транспорт: бот ${config.botToken ? 'подключён' : 'не подключён'}, аккаунт ${mtprotoConfigured() ? 'подключён' : 'не подключён'}`);
 
-  runSend({
-    roots: config.scanPaths,
-    originals,
-    hooks: {
-      onScanned: ({ summary, dropped, unreadable }) => {
-        job.summary = { ...summary, dropped: dropped.length, unreadable: unreadable?.length ?? 0 };
-        note(`Найдено ${summary.count} файлов, ${humanSize(summary.bytes)}. Начинаю отправку…`, 'ok');
-        if (dropped.length) note(`Схлопнуто дублей и пар: ${dropped.length}`);
-        noteUnreadable(unreadable);
+  let remoteCatalog;
+  Promise.resolve().then(async () => {
+    if (cloud) remoteCatalog = await readPhotoCatalogForUpload();
+    return runSend({
+      roots: config.scanPaths,
+      originals,
+      hooks: {
+        onScanned: ({ summary, dropped, unreadable }) => {
+          job.summary = { ...summary, dropped: dropped.length, unreadable: unreadable?.length ?? 0 };
+          note(`Найдено ${summary.count} файлов, ${humanSize(summary.bytes)}. Начинаю отправку…`, 'ok');
+          if (dropped.length) note(`Схлопнуто дублей и пар: ${dropped.length}`);
+          noteUnreadable(unreadable);
+        },
+        onFile: ({ index, total, file, status, error, twin, result, topicId }) => {
+          const name = file.relPath || file.name;
+          const size = humanSize(file.size);
+          if (status === 'sent') {
+            if (cloud) markPhotoCatalogPending();
+            const how = result?.method === 'mtproto' ? 'через аккаунт' : 'ботом';
+            note(`✓ ${index}/${total} ${name} (${size}, ${how}${topicId ? `, тема ${topicId}` : ''}, сообщение ${result?.messageId ?? '—'})`, 'ok');
+          } else if (status === 'duplicate') {
+            note(`⏭ ${index}/${total} ${name} — уже в архиве${twin?.name && twin.name !== file.name ? ` (как ${twin.name})` : ''}`);
+          } else if (status === 'skipped') {
+            note(`⏭ ${index}/${total} ${name} — пропущен: ${error}`, 'warn');
+          } else if (status === 'failed') {
+            note(`✗ ${index}/${total} ${name} (${size}): ${error}`, 'error');
+          }
+        },
+        onFinish: ({ scanned, ...r }) => {
+          job.result = r;
+          note(
+            `Готово: отправлено ${r.sent} (${humanSize(r.bytesSent)}), дублей ${r.duplicates}, ошибок ${r.failed}` +
+            `${r.stopped ? ' — остановлено вручную' : ''}`,
+            r.failed ? 'warn' : 'ok',
+          );
+        },
       },
-      onFile: ({ index, total, file, status, error, twin, result, topicId }) => {
-        const name = file.relPath || file.name;
-        const size = humanSize(file.size);
-        if (status === 'sent') {
-          const how = result?.method === 'mtproto' ? 'через аккаунт' : 'ботом';
-          note(`✓ ${index}/${total} ${name} (${size}, ${how}${topicId ? `, тема ${topicId}` : ''}, сообщение ${result?.messageId ?? '—'})`, 'ok');
-        } else if (status === 'duplicate') {
-          note(`⏭ ${index}/${total} ${name} — уже в архиве${twin?.name && twin.name !== file.name ? ` (как ${twin.name})` : ''}`);
-        } else if (status === 'skipped') {
-          note(`⏭ ${index}/${total} ${name} — пропущен: ${error}`, 'warn');
-        } else if (status === 'failed') {
-          note(`✗ ${index}/${total} ${name} (${size}): ${error}`, 'error');
-        }
-      },
-      onFinish: ({ scanned, ...r }) => {
-        job.result = r;
-        note(
-          `Готово: отправлено ${r.sent} (${humanSize(r.bytesSent)}), дублей ${r.duplicates}, ошибок ${r.failed}` +
-          `${r.stopped ? ' — остановлено вручную' : ''}`,
-          r.failed ? 'warn' : 'ok',
-        );
-      },
-    },
-  })
-    .catch(failJob)
+    });
+  }).catch(failJob)
     .finally(async () => {
       unmirror();
       try {
-        await refreshSharedList('photos');
+        if (cloud && remoteCatalog && job.result && countRestorablePhotos(config.chatId)) {
+          if (photoCatalogPending() || countRestorablePhotos(config.chatId) > remoteCatalog.total) {
+            const latest = await readPhotoCatalogForUpload(remoteCatalog);
+            job.catalog = await publishSnapshot('photos', { previousMessageId: latest.messageId });
+          } else if (remoteCatalog.messageId) {
+            job.catalog = { pinned: true };
+          }
+        } else if (!cloud) {
+          await refreshSharedList('photos');
+        }
+      } catch (err) {
+        job.catalog = { problem: describeError(err, { kind: 'bot' }) };
       } finally {
         job.mode = null;
         job.finished = 'send';
@@ -953,7 +972,7 @@ const routes = {
   'GET /api/state': async () => buildState(),
 
   'POST /api/settings': async (body) => {
-    if (syncingPhotos || job.mode === 'send' || job.mode === 'restore') throw new Error('Дождитесь завершения операции, чтобы изменить настройки');
+    if (syncingPhotos || activePhotoRead || job.mode === 'send' || job.mode === 'restore') throw new Error('Дождитесь завершения операции, чтобы изменить настройки');
     const allowed = [
       'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_TOPIC_ID', 'TOPIC_MODE',
       'TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'SCAN_PATHS', 'SEND_AS_DOCUMENT',
@@ -980,6 +999,22 @@ const routes = {
     return buildState();
   },
 
+  'POST /api/bot/connect': async (body) => {
+    if (syncingPhotos || job.mode || isRunning() || activePhotoRead) {
+      throw new Error('Дождитесь завершения текущей операции');
+    }
+    const token = String(body?.token ?? '').trim() || config.botToken;
+    if (!/^\d+:[a-zA-Z0-9_-]+$/.test(token)) throw new Error('Вставьте целиком токен, который выдал @BotFather');
+    const profile = config.profile;
+    const bot = await getMe(token);
+    if (profile !== config.profile || !profileUnlocked(profile)) throw new Error('Профиль изменился');
+    if (token !== config.botToken) {
+      updateEnv({ TELEGRAM_BOT_TOKEN: token });
+      reloadConfig();
+      refreshBot();
+    }
+    return { username: bot.username };
+  },
   'GET /api/bot/status': async () => botState(),
   'POST /api/bot/start': async () => {
     if (!config.botToken || !config.adminIds.length) {
@@ -1229,7 +1264,7 @@ const routes = {
   },
 
   'POST /api/profiles/switch': async (body) => {
-    if (syncingPhotos || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
+    if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
 
     const name = body?.name ?? 'default';
     // Чужой профиль под замком не открываем, пока не подтвердят, что это свой
@@ -1263,7 +1298,7 @@ const routes = {
 
     unlockProfile(name);
     if (name !== config.profile) {
-      if (syncingPhotos || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
+      if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Дождитесь завершения операции перед сменой профиля');
       stopBot();
       await cancelWebLogin();
       await disconnectAccount();
@@ -1423,11 +1458,15 @@ const routes = {
   'POST /api/archive/rows': async (body) => {
     const page = searchFiles({
       query: body?.query ?? '',
-      status: ['sent', 'failed', 'skipped', 'pending'].includes(body?.status) ? body.status : '',
+      status: body?.library
+        ? 'sent'
+        : ['sent', 'failed', 'skipped', 'pending'].includes(body?.status) ? body.status : '',
       limit: body?.limit,
       offset: body?.offset,
+      chatId: body?.library ? (config.chatId || '') : null,
+      sort: body?.library ? 'taken' : 'date',
     });
-    return { ...page, rows: withLinks(page.rows), hasMore: page.offset + page.rows.length < page.total };
+    return { ...page, ...(body?.library ? { pending: photoCatalogPending() } : {}), rows: withLinks(page.rows), hasMore: page.offset + page.rows.length < page.total };
   },
 
   'GET /api/archive': async () => {
@@ -1496,13 +1535,18 @@ const routes = {
     return { started: true };
   },
   'POST /api/send': async (body) => {
-    await startSend({ originals: body?.originals === true, preview: body?.preview });
+    await startSend({ originals: body?.originals === true, preview: body?.preview, cloud: body?.cloud === true });
     return { started: true };
   },
   'POST /api/stop': async () => ({ stopped: requestStop() }),
   'GET /api/job': async () => jobStatus(),
+  'POST /api/archive/sync': async () => syncPhotoIndex(async () => {
+    const remote = await readPhotoCatalogForUpload();
+    return publishSnapshot('photos', { previousMessageId: remote.messageId });
+  }),
+  'GET /api/archive/library': async () => ({ count: countRestorablePhotos(config.chatId) }),
   'POST /api/archive/restore': async (body) => {
-    if (syncingPhotos || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
+    if (syncingPhotos || activePhotoRead || job.mode || isRunning()) throw new Error('Уже идёт другая операция');
     const unmirror = beginJob('restore', 'Скачиваю файлы и сверяю SHA-256…', []);
     restorePhotos(body?.destination, (result, name, problem) => {
       job.result = { ...result };
@@ -1541,6 +1585,64 @@ function noPicture(res) {
  * приходило до сотни разом, и Telegram за такой поток сажает бота на flood
  * limit — вместе с отправкой архива.
  */
+const PHOTO_PREVIEW_TYPES = new Map([
+  ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.png', 'image/png'],
+  ['.webp', 'image/webp'], ['.gif', 'image/gif'], ['.avif', 'image/avif'],
+  ['.mp4', 'video/mp4'], ['.webm', 'video/webm'],
+]);
+let activePhotoRead = false;
+
+async function serveLibraryFile(res, url) {
+  const id = Number(url.searchParams.get('id'));
+  const row = config.chatId && Number.isSafeInteger(id) && id > 0 ? fileById(id) : null;
+  if (!row || row.bucket !== 'photos' || row.status !== 'sent' || row.chat_id !== config.chatId) {
+    res.writeHead(404).end();
+    return;
+  }
+  const preview = url.searchParams.get('view') === '1';
+  const mime = PHOTO_PREVIEW_TYPES.get(path.extname(row.name).toLowerCase());
+  if (preview && (!mime || row.size > 20 * 1024 * 1024)) {
+    res.writeHead(415).end();
+    return;
+  }
+  if (activePhotoRead || job.mode || syncingPhotos) {
+    res.writeHead(429, { 'retry-after': '3' }).end('Дождитесь завершения текущей операции');
+    return;
+  }
+
+  const profile = config.profile;
+  const chatId = config.chatId;
+  activePhotoRead = true;
+  let dir;
+  try {
+    await fs.mkdir(config.tmpDir, { recursive: true });
+    dir = await fs.mkdtemp(path.join(config.tmpDir, 'cloudtelega-media-'));
+    const file = path.join(dir, 'original');
+    await downloadVerifiedPhoto(row, file);
+    if (profile !== config.profile || chatId !== config.chatId || !profileUnlocked(profile)) {
+      res.writeHead(423).end();
+      return;
+    }
+    const filename = row.name.split(/[\\/]/).at(-1).toWellFormed();
+    const encodedName = encodeURIComponent(filename).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16));
+    res.writeHead(200, {
+      'content-type': preview ? mime : 'application/octet-stream',
+      'content-length': (await fs.stat(file)).size,
+      'content-disposition': preview ? 'inline' : `attachment; filename*=UTF-8''${encodedName}`,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    await copyStream(createReadStream(file), res);
+  } catch (err) {
+    if (!res.headersSent) {
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end(describeError(err));
+    }
+  } finally {
+    activePhotoRead = false;
+    if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function serveChatPhoto(req, res, url) {
   const fileId = url.searchParams.get('file');
   if (!fileId || !config.botToken) {
@@ -1701,6 +1803,14 @@ export async function runWeb({ port = 8787, host = '127.0.0.1', open = true } = 
 
     if (req.method === 'GET' && url.pathname === '/api/avatar') {
       await serveAvatar(req, res, url);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/archive/file') {
+      if (!profileUnlocked(config.profile)) {
+        res.writeHead(423).end();
+        return;
+      }
+      await serveLibraryFile(res, url);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/chat-photo') {

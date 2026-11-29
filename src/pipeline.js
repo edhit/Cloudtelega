@@ -235,7 +235,7 @@ export async function runSend({ roots, since = 0, limit = Infinity, dryRun = fal
         state.failed += 1;
         if (!alreadySent) markFailed(sha256, why);
         await emit('failed', { error: why });
-        if (err.code === 'NO_TRANSPORT') break;
+        if (err.code === 'NO_TRANSPORT' && !originals) break;
       }
 
       if (config.sendDelayMs > 0) await sleep(config.sendDelayMs);

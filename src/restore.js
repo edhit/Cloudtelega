@@ -34,7 +34,8 @@ async function placeVerifiedFile(temporary, dir, row) {
 
 async function downloadOriginal(row, destination) {
   if (!/^[a-f0-9]{64}$/.test(row.sha256)) throw new Error('В списке архива нет SHA-256 оригинала');
-  if (botConfigured() && row.file_id && (row.backup_original === 1 || row.file_type === 'document')) {
+  const fitsBot = config.botApiRoot !== 'https://api.telegram.org' || row.size <= 20 * 1024 * 1024;
+  if (fitsBot && botConfigured() && row.file_id && (row.backup_original === 1 || row.file_type === 'document')) {
     try {
       await downloadBotFile(row.file_id, destination);
       return;
@@ -48,6 +49,13 @@ async function downloadOriginal(row, destination) {
   }
   if (!row.message_id) throw new Error('В списке архива нет номера сообщения');
   await downloadMessageFile({ chatId: row.chat_id, messageId: row.message_id, destPath: destination });
+}
+
+export async function downloadVerifiedPhoto(row, destination) {
+  await downloadOriginal(row, destination);
+  if (await sha256File(destination) !== row.sha256) {
+    throw new Error('Содержимое отличается от оригинала. Возможно, в Telegram сохранилась сжатая версия');
+  }
 }
 
 export async function restorePhotos(destination, onFile) {
@@ -65,10 +73,7 @@ export async function restorePhotos(destination, onFile) {
   try {
     for (const row of rows) {
       try {
-        await downloadOriginal(row, temporary);
-        if (await sha256File(temporary) !== row.sha256) {
-          throw new Error('SHA-256 не совпал. В Telegram может быть сжатая или преобразованная версия');
-        }
+        await downloadVerifiedPhoto(row, temporary);
         result[await placeVerifiedFile(temporary, dir, row)] += 1;
       } catch (err) {
         result.failed += 1;

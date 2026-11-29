@@ -496,13 +496,14 @@ export async function downloadMessageFile({ chatId, messageId, destPath, onProgr
   if (!msg.media) throw new Error(`В сообщении ${messageId} нет вложения`);
 
   await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
-  const buffer = await c.downloadMedia(msg, {
+  const result = await c.downloadMedia(msg, {
+    outputFile: destPath,
     progressCallback: (done, total) => onProgress?.(Number(done), Number(total)),
   });
-  if (!buffer?.length) throw new Error('Telegram отдал пустой файл');
-
-  await fs.promises.writeFile(destPath, buffer);
-  return buffer.length;
+  if (typeof result !== 'string') throw new Error('Telegram отдал пустой файл');
+  const { size } = await fs.promises.stat(destPath);
+  if (!size) throw new Error('Telegram отдал пустой файл');
+  return size;
 }
 
 /* ── участники группы ────────────────────────────────────────────────────── */
